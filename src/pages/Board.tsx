@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { safeStorageFileName } from '../lib/id'
+import NoticeAttachments from '../components/NoticeAttachments'
 import type { BoardAttachment, BoardPost } from '../lib/types'
 
 const emptyForm = { title: '', content: '' }
@@ -15,12 +16,6 @@ function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes}B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)}KB`
   return `${(bytes / 1024 / 1024).toFixed(1)}MB`
-}
-
-async function openAttachment(a: BoardAttachment) {
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(a.path, 600, { download: a.name })
-  if (error || !data) return alert('파일 열기 실패: ' + (error?.message ?? ''))
-  window.open(data.signedUrl, '_blank')
 }
 
 // 빈 줄로 구분된 문단마다 첫 줄이 짧은 이름표(예: 보험사명)로 보이면, 보험사별 전산 주소처럼
@@ -255,21 +250,9 @@ export default function Board() {
                   onSelect={(label) => setSelectedSection((prev) => ({ ...prev, [p.id]: label }))}
                 />
               )}
-              {open && editingId !== p.id && (p.attachments?.length ?? 0) > 0 && (
-                <ul className="mt-3 space-y-1">
-                  {p.attachments!.map((a) => (
-                    <li key={a.path}>
-                      <button
-                        type="button"
-                        onClick={() => openAttachment(a)}
-                        className="text-sm text-blue-600 hover:underline text-left break-all"
-                      >
-                        📎 {a.name}
-                      </button>
-                      <span className="ml-2 text-xs text-slate-400">{formatSize(a.size)}</span>
-                    </li>
-                  ))}
-                </ul>
+              {open && editingId !== p.id && (
+                // 공지사항과 같은 방식: PDF·이미지·텍스트는 새 탭 미리보기, 그 외(한글·엑셀 등)는 내려받기
+                <NoticeAttachments attachments={p.attachments} bucket={BUCKET} />
               )}
               {open && canEdit(p) && editingId !== p.id && (
                 <div className="flex gap-2 mt-3 pt-3 border-t border-slate-100">

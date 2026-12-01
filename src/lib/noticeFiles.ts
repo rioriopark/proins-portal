@@ -17,13 +17,14 @@ export function canPreviewNoticeAttachment(a: BannerAttachment): boolean {
 }
 
 // 첨부파일을 연다. 미리보기 가능한 형식은 새 탭에서 바로 보여주고, 아니면 원래 파일명으로 내려받는다.
-export async function openNoticeAttachment(a: BannerAttachment): Promise<void> {
+// bucket 을 주면 다른 비공개 버킷(예: 게시판 board-files)의 첨부파일도 같은 방식으로 연다.
+export async function openNoticeAttachment(a: BannerAttachment, bucket: string = NOTICE_BUCKET): Promise<void> {
   const preview = canPreviewNoticeAttachment(a)
   // 서명 URL을 기다린 뒤에 새 탭을 열면 팝업 차단(특히 모바일·인앱 브라우저)에 걸려 아무 반응이 없을 수 있어,
   // 누른 즉시 빈 탭을 먼저 열어 두고 주소가 준비되면 그 탭을 이동시킨다.
   const tab = preview ? window.open('', '_blank') : null
   const { data, error } = await supabase.storage
-    .from(NOTICE_BUCKET)
+    .from(bucket)
     .createSignedUrl(a.path, 600, preview ? undefined : { download: a.name })
   if (error || !data) {
     tab?.close()

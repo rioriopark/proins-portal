@@ -2,14 +2,21 @@ import { useState } from 'react'
 import { canPreviewNoticeAttachment, formatFileSize, openNoticeAttachment } from '../lib/noticeFiles'
 import type { BannerAttachment } from '../lib/types'
 
-// 공지사항 첨부파일 버튼 묶음 — PDF·이미지는 새 탭 미리보기, 그 외 형식은 내려받기 (공지사항 페이지와 메인화면 공지에서 함께 쓴다)
-export default function NoticeAttachments({ attachments }: { attachments: BannerAttachment[] | null | undefined }) {
+// 첨부파일 버튼 묶음 — PDF·이미지는 새 탭 미리보기, 그 외 형식은 내려받기
+// (공지사항 페이지·메인화면 공지에서 쓰고, 게시판은 bucket="board-files" 로 같이 쓴다)
+export default function NoticeAttachments({
+  attachments,
+  bucket,
+}: {
+  attachments: BannerAttachment[] | null | undefined
+  bucket?: string
+}) {
   const [busyPath, setBusyPath] = useState<string | null>(null)
   if (!attachments || attachments.length === 0) return null
 
   async function open(a: BannerAttachment) {
     setBusyPath(a.path)
-    await openNoticeAttachment(a)
+    await openNoticeAttachment(a, bucket)
     setBusyPath(null)
   }
 
