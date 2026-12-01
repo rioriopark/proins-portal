@@ -295,6 +295,9 @@ export default function MySpace() {
   // 보험사별 코드정보 중 보험사명·대표사번·비밀번호(대표)는 본사 소속(org_id='hq')만 등록/수정/
   // 순서변경할 수 있고, 개인사번/비밀번호(개인)만 소속과 무관하게 모든 담당자가 계속 편집할 수 있다.
   const canSeeRepCodes = profile?.org_id === 'hq'
+  // 위촉직 설계사(본사 소속이 아닌 agent)는 개인사번을 조회만 할 수 있다. 비밀번호/인증번호는 계속 본인이 수정한다.
+  // DB에서도 guard_agent_insurer_code 트리거로 같은 제한을 건다.
+  const isFieldAgent = profile?.role === 'agent' && profile.org_id !== 'hq'
 
   async function saveProfile() {
     if (!ap) return
@@ -503,6 +506,7 @@ export default function MySpace() {
 
           <CompanyCodeTable
             editable={canEditSelf}
+            codeEditable={canEditSelf && !isFieldAgent}
             insurers={insurers}
             agentCodeByInsurerId={agentCodeByInsurerId}
             onPersonalCodeChange={updatePersonalCode}
@@ -739,6 +743,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 function CompanyCodeTable({
   editable,
+  codeEditable,
   insurers,
   agentCodeByInsurerId,
   onPersonalCodeChange,
@@ -754,6 +759,7 @@ function CompanyCodeTable({
   onMoveInsurer,
 }: {
   editable: boolean
+  codeEditable: boolean
   insurers: Insurer[]
   agentCodeByInsurerId: Map<string, AgentInsurerCode>
   onPersonalCodeChange: (insurerId: string, field: 'code' | 'code_auth', value: string) => void
@@ -857,8 +863,9 @@ function CompanyCodeTable({
                 className="flex-1 border border-slate-300 rounded-md px-2 py-1.5 text-sm disabled:bg-slate-50"
               />
               <input
-                disabled={!editable}
+                disabled={!codeEditable}
                 value={personal?.code ?? ''}
+                title={codeEditable ? undefined : '개인사번은 본사에서만 등록·수정할 수 있습니다.'}
                 onChange={(e) => onPersonalCodeChange(insurer.id, 'code', e.target.value)}
                 onBlur={() => onPersonalCodeBlur(insurer.id)}
                 className="flex-1 border border-slate-300 rounded-md px-2 py-1.5 text-sm disabled:bg-slate-50"
