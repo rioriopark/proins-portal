@@ -1,9 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import type { Banner, Profile } from '../lib/types'
+import { safeStorageFileName } from '../lib/id'
+import type { Banner, BannerAttachment, Profile } from '../lib/types'
+
+const BUCKET = 'notice-files'
+const MAX_FILE_SIZE = 20 * 1024 * 1024
 
 const emptyForm = { title: '', content: '', start_date: '', end_date: '', target_profile_ids: [] as string[] }
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`
+  return `${Math.max(1, Math.round(bytes / 1024))}KB`
+}
 
 export default function Notices() {
   const { profile } = useAuth()
@@ -14,6 +23,10 @@ export default function Notices() {
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState(emptyForm)
+  // 수정 중인 공지에 이미 올라가 있는 첨부(삭제 표시하면 여기서 빠짐)와 이번에 새로 고른 파일
+  const [keptAttachments, setKeptAttachments] = useState<BannerAttachment[]>([])
+  const [newFiles, setNewFiles] = useState<File[]>([])
+  const [saving, setSaving] = useState(false)
 
   async function load() {
     setLoading(true)
@@ -33,8 +46,26 @@ export default function Notices() {
 
   function startCreate() {
     setForm(emptyForm)
+    setKeptAttachments([])
+    setNewFiles([])
     setEditingId(null)
     setShowForm(true)
+  }
+
+  function addFiles(list: FileList | null) {
+    if (!list) return
+    const picked = Array.from(list)
+    const tooBig = picked.filter((f) => f.size > MAX_FILE_SIZE)
+    if (tooBig.length > 0) {
+      alert(`20MB를 넘는 파일은 첨부할 수 없습니다:\n${tooBig.map((f) => f.name).join('\n')}`)
+    }
+    setNewFiles((prev) => [...prev, ...picked.filter((f) => f.size <= MAX_FILE_SIZE)])
+  }
+
+  async function openAttachment(a: BannerAttachment) {
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(a.path, 600, { download: a.name })
+    if (error || !data) return alert('파일 열람 실패: ' + (error?.message ?? ''))
+    window.open(data.signedUrl, '_blank')
   }
 
   function startEdit(b: Banner) {
@@ -45,6 +76,8 @@ export default function Notices() {
       end_date: b.end_date ?? '',
       target_profile_ids: b.target_profile_ids,
     })
+    setKeptAttachments(b.attachments ?? [])
+    setNewFiles([])
     setEditingId(b.id)
     setShowForm(true)
   }
@@ -60,33 +93,67 @@ export default function Notices() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    if (saving) return
+    setSaving(true)
+    // 첨부 경로가 `{공지 id}/…` 라서, 새 공지는 id를 먼저 정해두고 파일을 올린 뒤 행을 만든다.
+    const id = editingId ?? crypto.randomUUID()
+    const uploaded: BannerAttachment[] = []
+    for (const file of newFiles) {
+      const path = `${id}/${safeStorageFileName(file.name)}`
+      const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file)
+      if (uploadError) {
+        // 일부만 올라간 채로 저장되지 않도록, 이번에 올린 파일은 되돌린다.
+        if (uploaded.length > 0) await supabase.storage.from(BUCKET).remove(uploaded.map((a) => a.path))
+        setSaving(false)
+        return alert(`파일 업로드 실패 (${file.name}): ` + uploadError.message)
+      }
+      uploaded.push({ path, name: file.name, size: file.size })
+    }
+
+    const before = editingId ? (banners.find((b) => b.id === editingId)?.attachments ?? []) : []
+    const attachments = [...keptAttachments, ...uploaded]
     const payload = {
       title: form.title,
       content: form.content,
       start_date: form.start_date || null,
       end_date: form.end_date || null,
       target_profile_ids: form.target_profile_ids,
+      // 첨부가 전혀 없는 공지는 attachments 컬럼을 건드리지 않는다 — 아직 notice-attachments.sql 을
+      // 실행하지 않은 DB(운영/데모)에서도 첨부 없는 공지는 그대로 등록·수정되도록.
+      ...(attachments.length > 0 || before.length > 0 ? { attachments } : {}),
     }
+    const { error } = editingId
+      ? await supabase
+          .from('banners')
+          .update({ ...payload, updated_at: new Date().toISOString() })
+          .eq('id', editingId)
+      : await supabase.from('banners').insert({ ...payload, id, sort_order: banners.length })
+    if (error) {
+      if (uploaded.length > 0) await supabase.storage.from(BUCKET).remove(uploaded.map((a) => a.path))
+      setSaving(false)
+      return alert((editingId ? '수정 실패: ' : '등록 실패: ') + error.message)
+    }
+
+    // 수정하면서 뺀 기존 첨부는 저장이 성공한 뒤에 저장소에서도 지운다.
     if (editingId) {
-      const { error } = await supabase
-        .from('banners')
-        .update({ ...payload, updated_at: new Date().toISOString() })
-        .eq('id', editingId)
-      if (error) return alert('수정 실패: ' + error.message)
-    } else {
-      const { error } = await supabase.from('banners').insert({ ...payload, sort_order: banners.length })
-      if (error) return alert('등록 실패: ' + error.message)
+      const removed = before.filter((a) => !keptAttachments.some((k) => k.path === a.path))
+      if (removed.length > 0) await supabase.storage.from(BUCKET).remove(removed.map((a) => a.path))
     }
+
+    setSaving(false)
     setShowForm(false)
     setEditingId(null)
+    setNewFiles([])
     load()
   }
 
-  async function remove(id: string) {
+  async function remove(b: Banner) {
     if (!confirm('이 공지사항을 삭제할까요?')) return
-    const { error } = await supabase.from('banners').delete().eq('id', id)
-    if (error) alert('삭제 실패: ' + error.message)
-    else load()
+    const { error } = await supabase.from('banners').delete().eq('id', b.id)
+    if (error) return alert('삭제 실패: ' + error.message)
+    const paths = (b.attachments ?? []).map((a) => a.path)
+    if (paths.length > 0) await supabase.storage.from(BUCKET).remove(paths)
+    load()
   }
 
   return (
@@ -137,6 +204,49 @@ export default function Notices() {
             className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm"
           />
           <div>
+            <p className="text-xs font-medium text-slate-500 mb-2">첨부파일 (여러 개 선택 가능, 파일당 20MB 이하)</p>
+            <input
+              type="file"
+              multiple
+              onChange={(e) => {
+                addFiles(e.target.files)
+                e.target.value = ''
+              }}
+              className="text-xs"
+            />
+            {(keptAttachments.length > 0 || newFiles.length > 0) && (
+              <ul className="mt-2 space-y-1">
+                {keptAttachments.map((a) => (
+                  <li key={a.path} className="flex items-center gap-2 text-xs text-slate-600">
+                    <span className="truncate">📎 {a.name}</span>
+                    <span className="text-slate-400 shrink-0">{formatSize(a.size)}</span>
+                    <button
+                      type="button"
+                      onClick={() => setKeptAttachments((prev) => prev.filter((x) => x.path !== a.path))}
+                      className="text-red-500 shrink-0"
+                    >
+                      삭제
+                    </button>
+                  </li>
+                ))}
+                {newFiles.map((f, i) => (
+                  <li key={`${f.name}-${i}`} className="flex items-center gap-2 text-xs text-slate-600">
+                    <span className="truncate">📎 {f.name}</span>
+                    <span className="text-slate-400 shrink-0">{formatSize(f.size)}</span>
+                    <span className="text-emerald-600 shrink-0">새 파일</span>
+                    <button
+                      type="button"
+                      onClick={() => setNewFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                      className="text-red-500 shrink-0"
+                    >
+                      삭제
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
             <p className="text-xs font-medium text-slate-500 mb-2">
               열람 권한 (선택한 아이디에게만 공개, 아무도 선택하지 않으면 전체 공개)
             </p>
@@ -153,8 +263,12 @@ export default function Notices() {
             </div>
           </div>
           <div className="flex gap-2">
-            <button type="submit" className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium">
-              {editingId ? '수정 저장' : '등록'}
+            <button
+              type="submit"
+              disabled={saving}
+              className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+            >
+              {saving ? '저장 중…' : editingId ? '수정 저장' : '등록'}
             </button>
             <button
               type="button"
@@ -185,6 +299,19 @@ export default function Notices() {
               )}
             </div>
             <p className="text-sm text-slate-600 mt-2 whitespace-pre-wrap">{b.content}</p>
+            {(b.attachments ?? []).length > 0 && (
+              <div className="flex flex-wrap gap-2 mt-3">
+                {b.attachments.map((a) => (
+                  <button
+                    key={a.path}
+                    onClick={() => openAttachment(a)}
+                    className="text-xs border border-slate-200 bg-slate-50 rounded px-2.5 py-1.5 text-slate-700 hover:bg-slate-100"
+                  >
+                    📎 {a.name} <span className="text-slate-400">({formatSize(a.size)})</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {isHqOrg && (
               <div className="flex gap-2 mt-3 pt-3 border-t border-slate-100">
                 <button
@@ -193,7 +320,7 @@ export default function Notices() {
                 >
                   수정
                 </button>
-                <button onClick={() => remove(b.id)} className="text-xs border border-red-200 rounded px-3 py-1.5 text-red-500">
+                <button onClick={() => remove(b)} className="text-xs border border-red-200 rounded px-3 py-1.5 text-red-500">
                   삭제
                 </button>
               </div>

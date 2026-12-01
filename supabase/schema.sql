@@ -216,10 +216,30 @@ create table banners (
   start_date date,
   end_date date,
   target_profile_ids uuid[] not null default '{}',
+  attachments jsonb not null default '[]', -- [{ path, name, size }] — storage 'notice-files' 버킷
   sort_order int default 0,
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
+
+-- 공지사항 첨부파일 — 열람 대상이 지정된 공지도 있어 비공개 버킷, 폴더명(공지 id)의 공지를 볼 수 있는 사람만 열람
+insert into storage.buckets (id, name, public) values ('notice-files', 'notice-files', false)
+  on conflict (id) do nothing;
+create policy "notice_files_select_scope" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'notice-files'
+    and (
+      my_org() = 'hq'
+      or exists (select 1 from banners b where b.id::text = (storage.foldername(name))[1])
+    )
+  );
+create policy "notice_files_insert_hq" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'notice-files' and my_org() = 'hq');
+create policy "notice_files_delete_hq" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'notice-files' and my_org() = 'hq');
 
 -- ── 보험사 계정 (본사 담당자 공용 대표코드/비밀번호 — 본사 소속 직원만 조회/관리) ─
 create table insurer_accounts (

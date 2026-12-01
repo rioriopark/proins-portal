@@ -183,6 +183,13 @@ export interface AgentContract {
   updated_at: string
 }
 
+// 공지사항 첨부파일. path는 storage 'notice-files' 버킷 안의 키(`{공지 id}/{안전한 파일명}`).
+export interface BannerAttachment {
+  path: string
+  name: string
+  size: number
+}
+
 export interface Banner {
   id: string
   title: string
@@ -190,6 +197,7 @@ export interface Banner {
   start_date: string | null
   end_date: string | null
   target_profile_ids: string[]
+  attachments: BannerAttachment[]
   sort_order: number
   created_at: string
   updated_at: string
