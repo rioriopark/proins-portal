@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { supabase, fetchAllRows } from '../lib/supabase'
 import { buildShareMap, expandShares, fetchContractShares, type ShareMap } from '../lib/contractShares'
 import { useAuth } from '../lib/auth'
+import NoticeAttachments from '../components/NoticeAttachments'
 import type { Banner, Contract, ContractType, EducationEvent, Incentive, Insurer, Organization, Profile } from '../lib/types'
 import { topLevelOrgId } from '../lib/agentSort'
 import { effectiveContractType } from '../lib/contractType'
@@ -374,6 +375,7 @@ export default function Dashboard() {
   const [incentives, setIncentives] = useState<Incentive[]>([])
   const [insurers, setInsurers] = useState<Insurer[]>([])
   const [showAllNotices, setShowAllNotices] = useState(false)
+  const [openNoticeId, setOpenNoticeId] = useState<string | null>(null)
   const [showAllEdu, setShowAllEdu] = useState(false)
   // 예비계약(확정 전)은 누적보험료 등 다른 집계에서는 제외하지만, 이번 달 신규보험료·갱신보험료와
   // TOP5 실적에는 "계약관리 > 예비계약 확인"에 올라온 당월 등록분(대기중·확정매칭 모두)을 그대로 포함시킨다.
@@ -901,10 +903,30 @@ export default function Dashboard() {
           ) : (
             <ul className="divide-y divide-slate-50">
               {activeBanners.map((b) => (
-                <li key={b.id} className="flex items-center gap-3 py-2.5">
-                  <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-600">공지</span>
-                  <span className="flex-1 text-sm text-slate-700 truncate">{b.title}</span>
-                  <span className="shrink-0 text-xs text-slate-400">{b.created_at.slice(5, 10).replace('-', '.')}</span>
+                <li key={b.id} className="py-2.5">
+                  {/* 제목을 누르면 그 자리에서 내용과 첨부파일을 펼쳐 본다 */}
+                  <button
+                    type="button"
+                    onClick={() => setOpenNoticeId((id) => (id === b.id ? null : b.id))}
+                    className="w-full flex items-center gap-3 text-left"
+                  >
+                    <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-600">공지</span>
+                    <span className={`flex-1 text-sm text-slate-700 ${openNoticeId === b.id ? 'break-words' : 'truncate'}`}>{b.title}</span>
+                    {(b.attachments?.length ?? 0) > 0 && (
+                      <span className="shrink-0 text-xs text-slate-400">📎 {b.attachments.length}</span>
+                    )}
+                    <span className="shrink-0 text-xs text-slate-400">{b.created_at.slice(5, 10).replace('-', '.')}</span>
+                  </button>
+                  {openNoticeId === b.id && (
+                    <div className="mt-2 rounded-md bg-slate-50 p-3">
+                      {b.content ? (
+                        <p className="text-sm text-slate-600 whitespace-pre-wrap break-words">{b.content}</p>
+                      ) : (
+                        (b.attachments?.length ?? 0) === 0 && <p className="text-xs text-slate-400">내용이 없습니다.</p>
+                      )}
+                      <NoticeAttachments attachments={b.attachments} />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

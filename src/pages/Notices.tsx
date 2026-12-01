@@ -2,17 +2,13 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { safeStorageFileName } from '../lib/id'
+import { NOTICE_BUCKET as BUCKET, formatFileSize as formatSize } from '../lib/noticeFiles'
+import NoticeAttachments from '../components/NoticeAttachments'
 import type { Banner, BannerAttachment, Profile } from '../lib/types'
 
-const BUCKET = 'notice-files'
 const MAX_FILE_SIZE = 20 * 1024 * 1024
 
 const emptyForm = { title: '', content: '', start_date: '', end_date: '', target_profile_ids: [] as string[] }
-
-function formatSize(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`
-  return `${Math.max(1, Math.round(bytes / 1024))}KB`
-}
 
 export default function Notices() {
   const { profile } = useAuth()
@@ -60,12 +56,6 @@ export default function Notices() {
       alert(`20MB를 넘는 파일은 첨부할 수 없습니다:\n${tooBig.map((f) => f.name).join('\n')}`)
     }
     setNewFiles((prev) => [...prev, ...picked.filter((f) => f.size <= MAX_FILE_SIZE)])
-  }
-
-  async function openAttachment(a: BannerAttachment) {
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(a.path, 600, { download: a.name })
-    if (error || !data) return alert('파일 열람 실패: ' + (error?.message ?? ''))
-    window.open(data.signedUrl, '_blank')
   }
 
   function startEdit(b: Banner) {
@@ -299,19 +289,7 @@ export default function Notices() {
               )}
             </div>
             <p className="text-sm text-slate-600 mt-2 whitespace-pre-wrap">{b.content}</p>
-            {(b.attachments ?? []).length > 0 && (
-              <div className="flex flex-wrap gap-2 mt-3">
-                {b.attachments.map((a) => (
-                  <button
-                    key={a.path}
-                    onClick={() => openAttachment(a)}
-                    className="text-xs border border-slate-200 bg-slate-50 rounded px-2.5 py-1.5 text-slate-700 hover:bg-slate-100"
-                  >
-                    📎 {a.name} <span className="text-slate-400">({formatSize(a.size)})</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <NoticeAttachments attachments={b.attachments} />
             {isHqOrg && (
               <div className="flex gap-2 mt-3 pt-3 border-t border-slate-100">
                 <button
