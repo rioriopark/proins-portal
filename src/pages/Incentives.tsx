@@ -17,6 +17,23 @@ function isImageFile(name: string | null): boolean {
   return !!name && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)
 }
 
+function monthLabel(month: string) {
+  const [y, m] = month.split('-')
+  return y && m ? `${y}년 ${Number(m)}월` : month
+}
+
+function groupByMonth(list: Incentive[]) {
+  const map = new Map<string, Incentive[]>()
+  for (const i of list) {
+    const arr = map.get(i.month) ?? []
+    arr.push(i)
+    map.set(i.month, arr)
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([month, items]) => ({ month, items: items.sort((a, b) => b.created_at.localeCompare(a.created_at)) }))
+}
+
 function thisMonth() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
@@ -158,7 +175,9 @@ export default function Incentives() {
       .sort(([a], [b]) => a.localeCompare(b, 'ko'))
       .map(([company, list]) => ({
         company,
-        list: list.sort((a, b) => b.month.localeCompare(a.month) || b.created_at.localeCompare(a.created_at)),
+        count: list.length,
+        // 보험사 카드 안에서는 지급월별로 다시 묶는다 (최근 월이 위).
+        months: groupByMonth(list),
       }))
   }, [filtered])
 
@@ -868,7 +887,7 @@ export default function Incentives() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        {groups.map(({ company, list }) => (
+        {groups.map(({ company, count, months }) => (
           <section key={company} className="bg-white rounded-xl shadow">
             <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -877,7 +896,7 @@ export default function Incentives() {
                 >
                   {company}
                 </span>
-                <span className="text-xs text-slate-400">{list.length}건</span>
+                <span className="text-xs text-slate-400">{count}건</span>
               </div>
               {canWrite && (
                 <button
@@ -889,74 +908,81 @@ export default function Incentives() {
                 </button>
               )}
             </div>
-            <ul className="divide-y divide-slate-100">
-              {list.map((i) => {
-                const open = openIds.has(i.id)
-                return (
-                  <li key={i.id} className="px-5 py-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="font-semibold text-slate-800">{i.title}</p>
-                      <span className="text-xs text-slate-400 shrink-0 text-right">
-                        {showAllMonths && i.period ? `${i.month} · ` : ''}
-                        {i.period || i.month}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 mt-1.5">
-                      <button type="button" onClick={() => toggleOpen(i.id)} className="text-xs text-indigo-600 hover:underline">
-                        {open ? '세부내용 접기 ▲' : '세부내용 보기 ▼'}
-                      </button>
-                      {canWrite && (
-                        <div className="flex gap-1.5">
-                          <button
-                            onClick={() => startEdit(i)}
-                            className="text-xs border border-slate-300 rounded px-2.5 py-1 text-slate-600"
-                          >
-                            수정
-                          </button>
-                          <button
-                            onClick={() => remove(i.id)}
-                            className="text-xs border border-red-200 rounded px-2.5 py-1 text-red-500"
-                          >
-                            삭제
-                          </button>
+            {months.map(({ month, items: monthItems }) => (
+              <div key={month} className="border-b border-slate-100 last:border-b-0">
+                <div className="flex items-center gap-2 px-5 py-1.5 bg-slate-50 border-b border-slate-100">
+                  <span className="text-xs font-semibold text-slate-600">{monthLabel(month)}</span>
+                  <span className="text-xs text-slate-400">{monthItems.length}건</span>
+                </div>
+                <ul className="divide-y divide-slate-100">
+                  {monthItems.map((i) => {
+                    const open = openIds.has(i.id)
+                    return (
+                      <li key={i.id} className="px-5 py-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="font-semibold text-slate-800">{i.title}</p>
+                          <span className="text-xs text-slate-400 shrink-0 text-right">
+                            {i.period || i.month}
+                          </span>
                         </div>
-                      )}
-                    </div>
-                    {open && (
-                      <div className="mt-2 space-y-2">
-                        {(i.period || i.target) && (
-                          <p className="text-xs text-slate-500">
-                            {i.period}
-                            {i.period && i.target && ' · '}
-                            {i.target}
-                          </p>
+                        <div className="flex items-center justify-between gap-2 mt-1.5">
+                          <button type="button" onClick={() => toggleOpen(i.id)} className="text-xs text-indigo-600 hover:underline">
+                            {open ? '세부내용 접기 ▲' : '세부내용 보기 ▼'}
+                          </button>
+                          {canWrite && (
+                            <div className="flex gap-1.5">
+                              <button
+                                onClick={() => startEdit(i)}
+                                className="text-xs border border-slate-300 rounded px-2.5 py-1 text-slate-600"
+                              >
+                                수정
+                              </button>
+                              <button
+                                onClick={() => remove(i.id)}
+                                className="text-xs border border-red-200 rounded px-2.5 py-1 text-red-500"
+                              >
+                                삭제
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        {open && (
+                          <div className="mt-2 space-y-2">
+                            {(i.period || i.target) && (
+                              <p className="text-xs text-slate-500">
+                                {i.period}
+                                {i.period && i.target && ' · '}
+                                {i.target}
+                              </p>
+                            )}
+                            <p className="text-sm text-slate-600 whitespace-pre-wrap">{i.content}</p>
+                            {i.file_url && isImageFile(i.file_name) && (
+                              <a href={i.file_url} target="_blank" rel="noreferrer" className="block">
+                                <img
+                                  src={i.file_url}
+                                  alt={i.file_name ?? '첨부 이미지'}
+                                  className="max-h-48 rounded-md border border-slate-200 hover:opacity-90"
+                                />
+                              </a>
+                            )}
+                            {i.file_url && (
+                              <a
+                                href={i.file_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                              >
+                                📎 {i.file_name ?? '첨부파일'}
+                              </a>
+                            )}
+                          </div>
                         )}
-                        <p className="text-sm text-slate-600 whitespace-pre-wrap">{i.content}</p>
-                        {i.file_url && isImageFile(i.file_name) && (
-                          <a href={i.file_url} target="_blank" rel="noreferrer" className="block">
-                            <img
-                              src={i.file_url}
-                              alt={i.file_name ?? '첨부 이미지'}
-                              className="max-h-48 rounded-md border border-slate-200 hover:opacity-90"
-                            />
-                          </a>
-                        )}
-                        {i.file_url && (
-                          <a
-                            href={i.file_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline"
-                          >
-                            📎 {i.file_name ?? '첨부파일'}
-                          </a>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
           </section>
         ))}
       </div>
