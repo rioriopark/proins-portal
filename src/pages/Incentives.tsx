@@ -22,7 +22,33 @@ function thisMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-const emptyForm = { company: '', month: thisMonth(), title: '', period: '', target: '', content: '' }
+// 등록 폼은 "보험사 + 지급월"을 한 번만 고르고, 그 아래에 해당 보험사 시상안을 여러 건 추가해 한 번에 등록한다.
+// 수정할 때는 시상안 한 건만 보여준다.
+interface FormEntry {
+  key: string
+  title: string
+  period: string
+  target: string
+  content: string
+  file: File | null
+  existingFile: { url: string | null; name: string | null }
+  parsing: boolean
+}
+
+function newEntry(): FormEntry {
+  return {
+    key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    title: '',
+    period: '',
+    target: '',
+    content: '',
+    file: null,
+    existingFile: { url: null, name: null },
+    parsing: false,
+  }
+}
+
+const emptyHeader = () => ({ company: '', month: thisMonth() })
 const BULK_HEADER_HINT = '보험사\t지급월\t제목\t기간\t대상\t내용'
 const BULK_EXAMPLE = '삼성화재\t2026-07\t인보험 시상 (월간 누계 100%)\t2026.07.01 ~ 07.31\t인보험\t월간 누계 실적 × 100% 시상.'
 
@@ -73,11 +99,10 @@ export default function Incentives() {
   const [showAllMonths, setShowAllMonths] = useState(false)
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [form, setForm] = useState(emptyForm)
-  const [file, setFile] = useState<File | null>(null)
-  const [existingFile, setExistingFile] = useState<{ url: string | null; name: string | null }>({ url: null, name: null })
+  const [header, setHeader] = useState(emptyHeader)
+  const [entries, setEntries] = useState<FormEntry[]>(() => [newEntry()])
   const [uploading, setUploading] = useState(false)
-  const [parsing, setParsing] = useState(false)
+  const parsing = entries.some((e) => e.parsing)
   const [showBulk, setShowBulk] = useState(false)
   const [bulkText, setBulkText] = useState('')
   const [bulkBusy, setBulkBusy] = useState(false)
@@ -121,22 +146,57 @@ export default function Incentives() {
     return rows
   }, [items, companyFilter, showAllMonths])
 
-  function startCreate() {
-    setForm(emptyForm)
+  // 목록은 보험사별로 묶어서 보여준다. 그룹 순서는 탭과 같은 가나다순, 그룹 안은 최근 지급월·최근 등록 순.
+  const groups = useMemo(() => {
+    const map = new Map<string, Incentive[]>()
+    for (const i of filtered) {
+      const list = map.get(i.company) ?? []
+      list.push(i)
+      map.set(i.company, list)
+    }
+    return [...map.entries()]
+      .sort(([a], [b]) => a.localeCompare(b, 'ko'))
+      .map(([company, list]) => ({
+        company,
+        list: list.sort((a, b) => b.month.localeCompare(a.month) || b.created_at.localeCompare(a.created_at)),
+      }))
+  }, [filtered])
+
+  function startCreate(company = '') {
+    setHeader({ company, month: thisMonth() })
+    setEntries([newEntry()])
     setEditingId(null)
-    setFile(null)
-    setExistingFile({ url: null, name: null })
     setShowForm(true)
     setShowBulk(false)
     setShowBulkFiles(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function startEdit(i: Incentive) {
-    setForm({ company: i.company, month: i.month, title: i.title, period: i.period, target: i.target, content: i.content })
+    setHeader({ company: i.company, month: i.month })
+    setEntries([
+      {
+        ...newEntry(),
+        title: i.title,
+        period: i.period,
+        target: i.target,
+        content: i.content,
+        existingFile: { url: i.file_url, name: i.file_name },
+      },
+    ])
     setEditingId(i.id)
-    setFile(null)
-    setExistingFile({ url: i.file_url, name: i.file_name })
     setShowForm(true)
+    setShowBulk(false)
+    setShowBulkFiles(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function updateEntry(key: string, patch: Partial<FormEntry>) {
+    setEntries((prev) => prev.map((e) => (e.key === key ? { ...e, ...patch } : e)))
+  }
+
+  function removeEntry(key: string) {
+    setEntries((prev) => (prev.length <= 1 ? prev : prev.filter((e) => e.key !== key)))
   }
 
   function readFileAsBase64(f: File): Promise<string> {
@@ -182,24 +242,34 @@ export default function Incentives() {
 
   // 이미지/PDF를 선택하면 첨부만 하는 게 아니라 AI로 내용을 읽어 보험사/지급월/제목/기간/대상/내용을
   // 자동으로 채워준다. 관리자는 채워진 내용을 확인하고 필요하면 고쳐서 저장하면 된다.
-  async function handleFileSelected(f: File | null) {
-    setFile(f)
+  // 보험사는 폼 위쪽에서 한 번 고르므로, AI가 읽은 보험사/지급월은 비어 있을 때만 채운다.
+  async function handleFileSelected(key: string, f: File | null) {
+    updateEntry(key, { file: f })
     if (!f) return
-    setParsing(true)
+    updateEntry(key, { parsing: true })
     try {
       const result = await parseIncentiveFile(f)
-      setForm((prev) => ({
-        company: result.company || prev.company,
-        month: /^\d{4}-\d{2}$/.test(result.month) ? result.month : prev.month,
-        title: result.title || prev.title,
-        period: result.period || prev.period,
-        target: result.target || prev.target,
-        content: result.content || prev.content,
+      setHeader((prev) => ({
+        company: prev.company.trim() ? prev.company : result.company || prev.company,
+        month: prev.month ? prev.month : /^\d{4}-\d{2}$/.test(result.month) ? result.month : thisMonth(),
       }))
+      setEntries((prev) =>
+        prev.map((e) =>
+          e.key === key
+            ? {
+                ...e,
+                title: result.title || e.title,
+                period: result.period || e.period,
+                target: result.target || e.target,
+                content: result.content || e.content,
+              }
+            : e,
+        ),
+      )
     } catch (err) {
       alert('AI 분석 실패: ' + (err instanceof Error ? err.message : String(err)))
     } finally {
-      setParsing(false)
+      updateEntry(key, { parsing: false })
     }
   }
 
@@ -328,27 +398,59 @@ export default function Incentives() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    let fileUrl = existingFile.url
-    let fileName = existingFile.name
-    if (file) {
-      setUploading(true)
-      const path = safeStorageFileName(file.name)
-      const { error: uploadError } = await supabase.storage.from('incentive-files').upload(path, file)
-      setUploading(false)
-      if (uploadError) return alert('파일 업로드 실패: ' + uploadError.message)
-      fileUrl = supabase.storage.from('incentive-files').getPublicUrl(path).data.publicUrl
-      fileName = file.name
+    const company = header.company.trim()
+    if (!company) return alert('보험사를 입력해주세요.')
+    // 제목까지 비어 있는 빈 행은 건너뛴다 (시상안 추가만 누르고 안 채운 경우).
+    const targets = entries.filter((en) => en.title.trim() || en.content.trim() || en.file)
+    if (targets.length === 0) return alert('시상안 제목을 입력해주세요.')
+    if (targets.some((en) => !en.title.trim())) return alert('제목이 비어 있는 시상안이 있습니다.')
+
+    setUploading(true)
+    const remaining: FormEntry[] = []
+    const errors: string[] = []
+    for (const en of targets) {
+      let fileUrl = en.existingFile.url
+      let fileName = en.existingFile.name
+      if (en.file) {
+        const path = safeStorageFileName(en.file.name)
+        const { error: uploadError } = await uploadWithRetry(path, en.file)
+        if (uploadError) {
+          errors.push(`${en.title}: 파일 업로드 실패 — ${uploadError.message}`)
+          remaining.push(en)
+          continue
+        }
+        fileUrl = supabase.storage.from('incentive-files').getPublicUrl(path).data.publicUrl
+        fileName = en.file.name
+      }
+      const payload = {
+        company,
+        month: header.month,
+        title: en.title.trim(),
+        period: en.period,
+        target: en.target,
+        content: en.content,
+        file_url: fileUrl,
+        file_name: fileName,
+      }
+      const { error } = editingId
+        ? await supabase
+            .from('incentives')
+            .update({ ...payload, updated_at: new Date().toISOString() })
+            .eq('id', editingId)
+        : await supabase.from('incentives').insert({ ...payload, created_by: profile?.id })
+      if (error) {
+        errors.push(`${en.title}: ${editingId ? '수정' : '등록'} 실패 — ${error.message}`)
+        remaining.push(en)
+      }
     }
-    const payload = { ...form, file_url: fileUrl, file_name: fileName }
-    if (editingId) {
-      const { error } = await supabase
-        .from('incentives')
-        .update({ ...payload, updated_at: new Date().toISOString() })
-        .eq('id', editingId)
-      if (error) return alert('수정 실패: ' + error.message)
-    } else {
-      const { error } = await supabase.from('incentives').insert({ ...payload, created_by: profile?.id })
-      if (error) return alert('등록 실패: ' + error.message)
+    setUploading(false)
+
+    if (errors.length > 0) {
+      // 실패한 시상안만 폼에 남겨서 다시 누르면 그대로 재시도할 수 있게 한다.
+      alert(`${targets.length - errors.length}건 저장, ${errors.length}건 실패했습니다.\n\n${errors.slice(0, 5).join('\n')}`)
+      setEntries(remaining)
+      load()
+      return
     }
     setShowForm(false)
     setEditingId(null)
@@ -408,7 +510,7 @@ export default function Incentives() {
             >
               이미지 일괄등록 (AI)
             </button>
-            <button onClick={startCreate} className="bg-rose-600 text-white rounded-md px-4 py-2 text-sm font-medium">
+            <button onClick={() => startCreate()} className="bg-rose-600 text-white rounded-md px-4 py-2 text-sm font-medium">
               + 시상안 등록
             </button>
           </div>
@@ -592,69 +694,130 @@ export default function Incentives() {
       )}
 
       {showForm && (
-        <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow p-5 grid grid-cols-2 md:grid-cols-3 gap-3 items-end">
-          <input
-            required
-            placeholder="보험사"
-            value={form.company}
-            onChange={(e) => setForm((f) => ({ ...f, company: e.target.value }))}
-            className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
-          />
-          <input
-            type="month"
-            value={form.month}
-            onChange={(e) => setForm((f) => ({ ...f, month: e.target.value }))}
-            className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
-          />
-          <input
-            required
-            placeholder="제목"
-            value={form.title}
-            onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-            className="border border-slate-300 rounded-md px-2 py-1.5 text-sm col-span-2 md:col-span-1"
-          />
-          <input
-            placeholder="기간 (예: 2026.07.01 ~ 07.31)"
-            value={form.period}
-            onChange={(e) => setForm((f) => ({ ...f, period: e.target.value }))}
-            className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
-          />
-          <input
-            placeholder="대상 상품/조건"
-            value={form.target}
-            onChange={(e) => setForm((f) => ({ ...f, target: e.target.value }))}
-            className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
-          />
-          <textarea
-            placeholder="내용"
-            value={form.content}
-            onChange={(e) => setForm((f) => ({ ...f, content: e.target.value }))}
-            rows={3}
-            className="border border-slate-300 rounded-md px-2 py-1.5 text-sm col-span-2 md:col-span-3"
-          />
-          <div className="col-span-2 md:col-span-3">
-            <label className="block text-xs text-slate-500 mb-1">
-              첨부파일 (PDF/이미지, 선택 시 AI가 내용을 읽어 자동으로 채워줍니다)
-            </label>
-            <input
-              type="file"
-              accept="application/pdf,image/*"
-              disabled={parsing}
-              onChange={(e) => handleFileSelected(e.target.files?.[0] ?? null)}
-              className="w-full text-sm"
-            />
-            {parsing && <p className="text-xs text-indigo-600 mt-1">AI가 내용을 분석하고 있습니다…</p>}
-            {existingFile.name && !file && (
-              <p className="text-xs text-slate-500 mt-1">현재 첨부: {existingFile.name} (새 파일 선택 시 교체됩니다)</p>
+        <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow p-5 space-y-4">
+          <div>
+            <p className="text-sm font-semibold text-slate-700">
+              {editingId ? '시상안 수정' : '보험사별 시상안 등록'}
+            </p>
+            {!editingId && (
+              <p className="text-xs text-slate-500 mt-0.5">
+                보험사와 지급월을 먼저 고른 뒤, 그 보험사의 시상안을 여러 건 추가해 한 번에 등록하세요.
+              </p>
             )}
           </div>
-          <div className="flex gap-2 col-span-2 md:col-span-3">
+          <div className="grid grid-cols-2 gap-3 md:max-w-md">
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">보험사</label>
+              <input
+                required
+                list="incentive-companies"
+                placeholder="보험사 선택 또는 입력"
+                value={header.company}
+                onChange={(e) => setHeader((h) => ({ ...h, company: e.target.value }))}
+                className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+              />
+              <datalist id="incentive-companies">
+                {companies.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-xs text-slate-500 mb-1">지급월</label>
+              <input
+                type="month"
+                required
+                value={header.month}
+                onChange={(e) => setHeader((h) => ({ ...h, month: e.target.value }))}
+                className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {entries.map((en, idx) => (
+              <div key={en.key} className="border border-slate-200 rounded-lg p-3 space-y-2">
+                {!editingId && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-500">
+                      {header.company.trim() || '보험사'} 시상안 {idx + 1}
+                    </span>
+                    {entries.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeEntry(en.key)}
+                        className="text-xs text-red-500 hover:underline"
+                      >
+                        빼기
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                  <input
+                    placeholder="제목"
+                    value={en.title}
+                    onChange={(e) => updateEntry(en.key, { title: e.target.value })}
+                    className="border border-slate-300 rounded-md px-2 py-1.5 text-sm col-span-2 md:col-span-1"
+                  />
+                  <input
+                    placeholder="기간 (예: 2026.07.01 ~ 07.31)"
+                    value={en.period}
+                    onChange={(e) => updateEntry(en.key, { period: e.target.value })}
+                    className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+                  />
+                  <input
+                    placeholder="대상 상품/조건"
+                    value={en.target}
+                    onChange={(e) => updateEntry(en.key, { target: e.target.value })}
+                    className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+                  />
+                  <textarea
+                    placeholder="내용"
+                    value={en.content}
+                    onChange={(e) => updateEntry(en.key, { content: e.target.value })}
+                    rows={3}
+                    className="border border-slate-300 rounded-md px-2 py-1.5 text-sm col-span-2 md:col-span-3"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">
+                    첨부파일 (PDF/이미지, 선택 시 AI가 내용을 읽어 자동으로 채워줍니다)
+                  </label>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/*"
+                    disabled={en.parsing}
+                    onChange={(e) => handleFileSelected(en.key, e.target.files?.[0] ?? null)}
+                    className="w-full text-sm"
+                  />
+                  {en.parsing && <p className="text-xs text-indigo-600 mt-1">AI가 내용을 분석하고 있습니다…</p>}
+                  {en.existingFile.name && !en.file && (
+                    <p className="text-xs text-slate-500 mt-1">
+                      현재 첨부: {en.existingFile.name} (새 파일 선택 시 교체됩니다)
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+            {!editingId && (
+              <button
+                type="button"
+                onClick={() => setEntries((prev) => [...prev, newEntry()])}
+                className="w-full border border-dashed border-slate-300 rounded-lg py-2 text-sm text-slate-600 hover:bg-slate-50"
+              >
+                + {header.company.trim() || '이 보험사'} 시상안 추가
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-2">
             <button
               type="submit"
               disabled={uploading || parsing}
               className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
             >
-              {uploading ? '업로드 중…' : editingId ? '수정 저장' : '등록'}
+              {uploading ? '저장 중…' : editingId ? '수정 저장' : `${entries.length}건 등록`}
             </button>
             <button
               type="button"
@@ -704,70 +867,98 @@ export default function Incentives() {
         </p>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {filtered.map((i) => {
-          const open = openIds.has(i.id)
-          return (
-            <div key={i.id} className="bg-white rounded-xl shadow p-5">
-              <div className="flex items-center justify-between mb-2">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        {groups.map(({ company, list }) => (
+          <section key={company} className="bg-white rounded-xl shadow">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
                 <span
-                  className={`text-xs font-semibold px-2 py-1 rounded ${companyColor.get(i.company) ?? 'bg-slate-100 text-slate-600'}`}
+                  className={`text-sm font-semibold px-2.5 py-1 rounded ${companyColor.get(company) ?? 'bg-slate-100 text-slate-600'}`}
                 >
-                  {i.company}
+                  {company}
                 </span>
-                <span className="text-xs text-slate-400">{i.period || i.month}</span>
+                <span className="text-xs text-slate-400">{list.length}건</span>
               </div>
-              <p className="font-semibold text-slate-800">{i.title}</p>
-              <button type="button" onClick={() => toggleOpen(i.id)} className="text-xs text-indigo-600 hover:underline mt-2">
-                {open ? '세부내용 접기 ▲' : '세부내용 보기 ▼'}
-              </button>
-              {open && (
-                <div className="mt-2 space-y-2">
-                  {(i.period || i.target) && (
-                    <p className="text-xs text-slate-500">
-                      {i.period}
-                      {i.period && i.target && ' · '}
-                      {i.target}
-                    </p>
-                  )}
-                  <p className="text-sm text-slate-600 whitespace-pre-wrap">{i.content}</p>
-                  {i.file_url && isImageFile(i.file_name) && (
-                    <a href={i.file_url} target="_blank" rel="noreferrer" className="block">
-                      <img
-                        src={i.file_url}
-                        alt={i.file_name ?? '첨부 이미지'}
-                        className="max-h-48 rounded-md border border-slate-200 hover:opacity-90"
-                      />
-                    </a>
-                  )}
-                  {i.file_url && (
-                    <a
-                      href={i.file_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline"
-                    >
-                      📎 {i.file_name ?? '첨부파일'}
-                    </a>
-                  )}
-                </div>
-              )}
               {canWrite && (
-                <div className="flex gap-2 mt-4 pt-3 border-t border-slate-100">
-                  <button
-                    onClick={() => startEdit(i)}
-                    className="text-xs border border-slate-300 rounded px-3 py-1.5 text-slate-600"
-                  >
-                    수정
-                  </button>
-                  <button onClick={() => remove(i.id)} className="text-xs border border-red-200 rounded px-3 py-1.5 text-red-500">
-                    삭제
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => startCreate(company)}
+                  className="text-xs text-rose-600 hover:underline"
+                >
+                  + 시상안 추가
+                </button>
               )}
             </div>
-          )
-        })}
+            <ul className="divide-y divide-slate-100">
+              {list.map((i) => {
+                const open = openIds.has(i.id)
+                return (
+                  <li key={i.id} className="px-5 py-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="font-semibold text-slate-800">{i.title}</p>
+                      <span className="text-xs text-slate-400 shrink-0 text-right">
+                        {showAllMonths && i.period ? `${i.month} · ` : ''}
+                        {i.period || i.month}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 mt-1.5">
+                      <button type="button" onClick={() => toggleOpen(i.id)} className="text-xs text-indigo-600 hover:underline">
+                        {open ? '세부내용 접기 ▲' : '세부내용 보기 ▼'}
+                      </button>
+                      {canWrite && (
+                        <div className="flex gap-1.5">
+                          <button
+                            onClick={() => startEdit(i)}
+                            className="text-xs border border-slate-300 rounded px-2.5 py-1 text-slate-600"
+                          >
+                            수정
+                          </button>
+                          <button
+                            onClick={() => remove(i.id)}
+                            className="text-xs border border-red-200 rounded px-2.5 py-1 text-red-500"
+                          >
+                            삭제
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {open && (
+                      <div className="mt-2 space-y-2">
+                        {(i.period || i.target) && (
+                          <p className="text-xs text-slate-500">
+                            {i.period}
+                            {i.period && i.target && ' · '}
+                            {i.target}
+                          </p>
+                        )}
+                        <p className="text-sm text-slate-600 whitespace-pre-wrap">{i.content}</p>
+                        {i.file_url && isImageFile(i.file_name) && (
+                          <a href={i.file_url} target="_blank" rel="noreferrer" className="block">
+                            <img
+                              src={i.file_url}
+                              alt={i.file_name ?? '첨부 이미지'}
+                              className="max-h-48 rounded-md border border-slate-200 hover:opacity-90"
+                            />
+                          </a>
+                        )}
+                        {i.file_url && (
+                          <a
+                            href={i.file_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                          >
+                            📎 {i.file_name ?? '첨부파일'}
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ))}
       </div>
     </div>
   )
