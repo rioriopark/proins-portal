@@ -103,7 +103,12 @@ export interface Incentive {
   updated_at: string
 }
 
-// 포털 항목별 수정권한 부여 대상 메뉴 (조직관리는 권한 상승 위험으로 제외, hq_admin 전용 유지)
+// 조직관리 개별 권한. 담당자(agent)에게 부여하면 조직도·직원 정보(직급/지급률/소속/순서)와 담당자 초대·삭제를
+// 할 수 있다. 권한 상승을 막기 위해 역할 변경, 본인 지급률·소속 변경, 본사관리자 계정 수정, 관리자급 계정 초대,
+// 메뉴권한 부여는 여전히 hq_admin 전용이다 (supabase/org-manage-permission.sql 의 트리거/RLS 와 api/ 에서 강제).
+export const ORG_MANAGE_KEY = 'orgs'
+
+// 포털 항목별 수정권한 부여 대상 메뉴
 export const MENU_OPTIONS: { key: string; label: string }[] = [
   { key: 'contracts', label: '계약관리(관리자기능)' },
   { key: 'bulk_import', label: '계약 일괄등록' },
@@ -111,6 +116,7 @@ export const MENU_OPTIONS: { key: string; label: string }[] = [
   { key: 'incentives', label: '보험사 시상안' },
   { key: 'work_contacts', label: '업무 연락처' },
   { key: 'wage_statement', label: '임금명세서' },
+  { key: ORG_MANAGE_KEY, label: '조직관리' },
 ]
 
 // 위촉직 설계사는 회사 정책상 수수료명세서의 "일반성과" 시상 항목을 기본적으로 보지 못한다

@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { toAuthEmail } from '../lib/id'
 import {
   MENU_OPTIONS,
+  ORG_MANAGE_KEY,
   ROLE_LABEL,
   roleDisplayLabel,
   STATEMENT_VIEW_OPTIONS,
@@ -52,7 +53,17 @@ function compareSortOrder(a: number | null | undefined, b: number | null | undef
 }
 
 export default function Orgs() {
-  const { profile } = useAuth()
+  const { profile, permissions } = useAuth()
+  const isHq = profile?.role === 'hq_admin'
+  // 조직관리 개별 권한을 받은 담당자는 조직도 편집·직원 정보 수정·담당자 초대를 본사관리자처럼 할 수 있다.
+  // 단, 메뉴권한 부여(아래 두 표)와 관리자급 역할 초대, 본인 정보 변경은 계속 막힌다(DB/API에서도 강제).
+  const canManageOrg = isHq || (profile?.role === 'agent' && permissions.has(ORG_MANAGE_KEY))
+  // 본인의 수수료율은 본인이 수정할 수 없고(자기승인 방지), 본사관리자가 아닌 관리자는
+  // 하부 조직원의 수수료율을 본인 수수료율보다 높게 설정할 수 없다.
+  const maxRatePercent = (field: 'rate_long' | 'rate_general'): number | undefined =>
+    canManageOrg || !profile ? undefined : Math.round(profile[field] * 100)
+  // 본사관리자가 아니면 담당자(agent) 역할로만 초대할 수 있다.
+  const invitableRoles: Role[] = isHq ? ROLES : ['agent']
   const [orgs, setOrgs] = useState<Organization[]>([])
   const [members, setMembers] = useState<Profile[]>([])
   const [invites, setInvites] = useState<Invite[]>([])
@@ -327,6 +338,7 @@ export default function Orgs() {
         let error: string | undefined
         if (!id || !name) error = '아이디·이름 필수'
         else if (!matchedRole) error = '역할 값 오류(본사관리자/지사센터관리자/지점관리자/담당자)'
+        else if (!isHq && matchedRole !== 'agent') error = '본사관리자만 관리자급 역할로 초대할 수 있음'
         else if (!matchedOrgId) error = '조직명 불일치'
         else if (Number.isNaN(rateLong) || Number.isNaN(rateGeneral)) error = '지급률 값 오류'
         else if (existingEmails.has(email)) error = '이미 등록/초대된 아이디'
@@ -348,7 +360,7 @@ export default function Orgs() {
           error,
         }
       })
-  }, [bulkInviteText, orgs, members, invites])
+  }, [bulkInviteText, orgs, members, invites, isHq])
   const bulkInviteValidCount = bulkInviteRows.filter((r) => !r.error).length
 
   // 초대장 발급과 동일하게, 일괄 초대도 각 행마다 아이디/비밀번호가 사번인 계정을 즉시 만들어서
@@ -463,19 +475,13 @@ export default function Orgs() {
     })
   }
 
-  const isHq = profile?.role === 'hq_admin'
-  // 본인의 수수료율은 본인이 수정할 수 없고(자기승인 방지), 본사관리자가 아닌 관리자는
-  // 하부 조직원의 수수료율을 본인 수수료율보다 높게 설정할 수 없다.
-  const maxRatePercent = (field: 'rate_long' | 'rate_general'): number | undefined =>
-    isHq || !profile ? undefined : Math.round(profile[field] * 100)
-
   function renderOrg(org: Organization, depth: number) {
     const kids = childrenOf.get(org.id) ?? []
     const staff = peopleOf.get(org.id) ?? []
     const open = openOrgs.has(org.id)
     const siblings = childrenOf.get(org.parent_id ?? null) ?? []
     const orgIndex = siblings.indexOf(org)
-    const blockedParents = isHq ? descendantIds(org.id) : new Set<string>()
+    const blockedParents = canManageOrg ? descendantIds(org.id) : new Set<string>()
     return (
       <div key={org.id} style={{ marginLeft: depth * 20 }} className="mb-1">
         <div className="flex items-center gap-2 py-1.5">
@@ -485,7 +491,7 @@ export default function Orgs() {
           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-700 text-white">{org.type}</span>
           <span className="font-medium text-sm text-slate-700">{org.name}</span>
           <span className="text-xs text-slate-400">{staff.length}명</span>
-          {isHq && (
+          {canManageOrg && (
             <>
               <OrderButtons
                 canUp={orgIndex > 0}
@@ -519,7 +525,7 @@ export default function Orgs() {
           <div className="ml-6 border-l border-slate-100 pl-3 space-y-1">
             {staff.map((p, idx) => (
               <div key={p.key} className="flex flex-wrap items-center gap-2 text-xs py-1">
-                {isHq && (
+                {canManageOrg && (
                   <OrderButtons
                     canUp={idx > 0}
                     canDown={idx < staff.length - 1}
@@ -599,7 +605,7 @@ export default function Orgs() {
                   className="border border-slate-200 rounded px-1.5 py-1 w-14 text-right disabled:bg-slate-50 disabled:text-slate-400"
                 />
                 <span className="text-slate-400">%</span>
-                {isHq ? (
+                {canManageOrg && (isHq || p.id !== profile?.id) ? (
                   <select
                     value={p.org_id}
                     onChange={(e) => updatePerson(p, { org_id: e.target.value })}
@@ -643,7 +649,7 @@ export default function Orgs() {
         <h2 className="font-semibold text-sm mb-3">조직도</h2>
         <div>{roots.map((o) => renderOrg(o, 0))}</div>
 
-        {isHq && (
+        {canManageOrg && (
           <form onSubmit={addOrg} className="mt-4 grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
             <input
               required
@@ -721,7 +727,7 @@ export default function Orgs() {
             onChange={(e) => setInviteForm((f) => ({ ...f, role: e.target.value as Role }))}
             className="border border-slate-300 rounded-md px-2 py-1.5 text-sm"
           >
-            {ROLES.map((r) => (
+            {invitableRoles.map((r) => (
               <option key={r} value={r}>
                 {ROLE_LABEL[r]}
               </option>
@@ -848,7 +854,7 @@ export default function Orgs() {
             <h2 className="font-semibold text-sm">포털 항목별 수정권한</h2>
             <p className="text-xs text-slate-500 mt-1">
               담당자(agent)에게 특정 메뉴의 관리자급 수정 권한을 개별로 부여합니다. 본사/지사/지점 관리자는 기본적으로 모든 항목에
-              접근 가능하므로 대상에서 제외됩니다. 조직관리는 권한 상승 위험이 있어 개별 부여 대상이 아닙니다.
+              접근 가능하므로 대상에서 제외됩니다. 조직관리 권한을 받아도 역할 변경, 본인 지급률·소속 변경, 관리자급 초대, 이 권한표 수정은 할 수 없습니다.
             </p>
           </div>
           {members.filter((p) => p.role === 'agent').length === 0 ? (

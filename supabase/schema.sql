@@ -109,7 +109,7 @@ create unique index contacts_profile_id_unique on contacts (profile_id) where pr
 
 -- ── 포털 항목별 수정권한 (아이디별로 특정 메뉴에 관리자급 쓰기 권한을 개별 부여) ─
 -- menu_key: 'contracts' | 'bulk_import' | 'statement' | 'incentives' | 'work_contacts'
--- 조직관리/정보관리는 권한 상승 위험 때문에 개별 부여 대상에서 제외하고 hq_admin 전용으로 유지
+-- 'orgs'(조직관리)는 supabase/org-manage-permission.sql 의 정책·트리거로 역할 변경 등 권한 상승을 막은 상태로만 부여
 create table menu_permissions (
   profile_id uuid not null references profiles(id) on delete cascade,
   menu_key text not null,
