@@ -39,8 +39,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: '인증에 실패했습니다.' })
   }
   const { data: callerProfile } = await callerClient.from('profiles').select('role').eq('id', userData.user.id).maybeSingle()
+  // 본사관리자는 모든 역할로, 조직관리 개별 권한(menu_permissions.menu_key='orgs')을 받은 담당자는
+  // 담당자(agent) 역할로만 계정을 만들 수 있다 (관리자급 계정을 만들어 권한을 올리는 것을 막음).
   if (callerProfile?.role !== 'hq_admin') {
-    return res.status(403).json({ error: '본사관리자만 사용할 수 있습니다.' })
+    const { data: grant } = await callerClient
+      .from('menu_permissions')
+      .select('menu_key')
+      .eq('profile_id', userData.user.id)
+      .eq('menu_key', 'orgs')
+      .maybeSingle()
+    if (callerProfile?.role !== 'agent' || !grant) {
+      return res.status(403).json({ error: '본사관리자 또는 조직관리 권한자만 사용할 수 있습니다.' })
+    }
+    if (role !== 'agent') {
+      return res.status(403).json({ error: '관리자급 역할 계정은 본사관리자만 만들 수 있습니다.' })
+    }
   }
 
   const password = String(id).trim().toLowerCase()

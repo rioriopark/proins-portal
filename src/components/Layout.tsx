@@ -63,7 +63,7 @@ const NAV: NavEntry[] = [
     standalone: false,
     key: 'admin',
     label: '관리자',
-    items: [{ to: '/orgs', label: '조직관리', adminOnly: true }],
+    items: [{ to: '/orgs', label: '조직관리', menuKey: 'orgs' }],
   },
   { standalone: true, to: '/my-space', label: '나의공간' },
 ]
