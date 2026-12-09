@@ -48,6 +48,11 @@ const VIS_ICON: Record<ScheduleVisibility, string> = { private: '', hq: '🏢', 
 const REPEAT_LABEL: Record<ScheduleRepeat, string> = { none: '반복 없음', monthly: '매월', yearly: '매년' }
 
 // 달력 칸 하나에 그릴 항목
+// 목록 숨기기에 쓰는 일정 단위 id (반복 일정은 회차와 무관하게 같은 id)
+function itemId(o: { event?: { id: string }; edu?: { id: string }; leave?: { id: string } }) {
+  return o.event ? `ev:${o.event.id}` : o.edu ? `edu:${o.edu.id}` : o.leave ? `leave:${o.leave.id}` : ''
+}
+
 interface Occurrence {
   key: string // 렌더링 key
   date: string
@@ -103,6 +108,24 @@ export default function Schedule() {
   const [loading, setLoading] = useState(true)
   const [leaves, setLeaves] = useState<AnnualLeave[]>([])
   // 하단 일정 목록 접기 상태 — 브라우저에 기억해 다음 방문에도 유지
+  // 하단 목록에서 개별로 숨긴 일정 (반복 일정은 전체 회차가 함께 숨겨짐). 달력 칸에는 그대로 보인다.
+  const [hiddenItems, setHiddenItems] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem('schedule.hiddenItems') ?? '[]') as string[])
+    } catch {
+      return new Set()
+    }
+  })
+  const [showHiddenItems, setShowHiddenItems] = useState(false)
+  function toggleHiddenItem(id: string) {
+    setHiddenItems((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      localStorage.setItem('schedule.hiddenItems', JSON.stringify([...next]))
+      return next
+    })
+  }
   const [listHidden, setListHidden] = useState(() => localStorage.getItem('schedule.listHidden') === '1')
   function toggleList() {
     setListHidden((v) => {
@@ -214,6 +237,8 @@ export default function Schedule() {
   const monthList = grid.days
     .filter((d) => d.startsWith(monthPrefix))
     .flatMap((d) => (byDate.get(d) ?? []).filter((o) => !o.continued))
+  const hiddenInMonth = monthList.filter((o) => hiddenItems.has(itemId(o))).length
+  const visibleMonthList = showHiddenItems ? monthList : monthList.filter((o) => !hiddenItems.has(itemId(o)))
 
   function moveMonth(delta: number) {
     setCursor(({ y, m }) => {
@@ -530,19 +555,28 @@ export default function Schedule() {
       <div className="bg-white rounded-xl shadow p-5">
         <div className={`flex items-center justify-between ${listHidden ? '' : 'mb-3'}`}>
           <p className="text-sm font-semibold text-slate-800">
-            {cursor.m + 1}월 일정 목록 <span className="font-normal text-slate-400">({monthList.length}건)</span>
+            {cursor.m + 1}월 일정 목록 <span className="font-normal text-slate-400">({monthList.length - hiddenInMonth}건)</span>
+            {hiddenInMonth > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowHiddenItems((v) => !v)}
+                className="ml-2 text-xs font-normal text-slate-400 hover:text-slate-700 hover:underline"
+              >
+                {showHiddenItems ? '숨긴 일정 가리기' : `숨긴 일정 ${hiddenInMonth}건 보기`}
+              </button>
+            )}
           </p>
           <button type="button" onClick={toggleList} className="text-xs text-slate-500 hover:text-slate-800 hover:underline">
             {listHidden ? '목록 보기 ▾' : '목록 숨기기 ▴'}
           </button>
         </div>
-        {listHidden ? null : monthList.length === 0 ? (
+        {listHidden ? null : visibleMonthList.length === 0 ? (
           <p className="text-sm text-slate-400 py-4 text-center">이번 달 일정이 없습니다.</p>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {monthList.map((o) => (
-              <li key={o.key}>
-                <button type="button" onClick={() => openOccurrence(o)} className="w-full flex items-start gap-3 py-2 text-left hover:bg-slate-50">
+            {visibleMonthList.map((o) => (
+              <li key={o.key} className={`flex items-start gap-2 ${hiddenItems.has(itemId(o)) ? 'opacity-40' : ''}`}>
+                <button type="button" onClick={() => openOccurrence(o)} className="flex-1 min-w-0 flex items-start gap-3 py-2 text-left hover:bg-slate-50">
                   <span className={`shrink-0 w-20 text-sm whitespace-nowrap ${HOLIDAYS[o.date] || fromKey(o.date).getUTCDay() === 0 ? 'text-red-500' : 'text-slate-500'}`}>
                     {Number(o.date.slice(5, 7))}/{Number(o.date.slice(8))} ({WEEKDAYS[fromKey(o.date).getUTCDay()]})
                   </span>
@@ -562,6 +596,14 @@ export default function Schedule() {
                     </span>
                     {o.event?.memo && <span className="block text-xs text-slate-500 mt-0.5 whitespace-pre-line">{o.event.memo}</span>}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleHiddenItem(itemId(o))}
+                  title={o.event && o.event.repeat !== 'none' ? '반복 일정은 모든 회차가 목록에서 함께 숨겨집니다' : '목록에서만 숨기고 달력에는 그대로 보입니다'}
+                  className="shrink-0 mt-2 text-xs text-slate-400 hover:text-slate-700 px-1"
+                >
+                  {hiddenItems.has(itemId(o)) ? '다시 보이기' : '숨기기'}
                 </button>
               </li>
             ))}
