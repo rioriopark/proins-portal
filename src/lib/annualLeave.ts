@@ -3,10 +3,10 @@ import { addDays, fromKey } from './scheduleCalendar'
 import type { AnnualLeave, LeaveType } from './types'
 
 // ── 연차 규칙 ───────────────────────────────────────────────
-// · 입사일부터 1년까지: 연차 12일 + 여름휴가 3일 = 15일
-// · 이후 근속 2년마다 1일씩 증가 (근속 2년 16일, 4년 17일, 6년 18일 …)
-// · 연차는 매년 1월 1일에 초기화되어 그해 12월 31일까지 쓴다 (입사한 해는 입사일부터)
-// · 그해 연차수는 1월 1일 기준 근속년수로 정한다 (입사한 해는 15일)
+// · 입사한 해: 입사일부터 근속 1개월마다 1일 (여름휴가 없음)
+// · 다음 해 1월 1일부터: 연차 12일 + 여름휴가 3일 = 15일, 근속 2년마다 1일씩 증가
+//   (증가분은 그해 1월 1일 기준 근속년수로 정한다)
+// · 연차는 매년 1월 1일에 초기화되어 그해 12월 31일까지 쓴다
 export const BASE_LEAVE_DAYS = 15
 
 export const LEAVE_TYPE_LABEL: Record<LeaveType, string> = { full: '연차', am: '오전반차', pm: '오후반차' }
@@ -23,6 +23,14 @@ export function serviceLength(hireDate: string, refDate: string) {
 
 export function entitlementFor(completedYears: number) {
   return BASE_LEAVE_DAYS + Math.floor(completedYears / 2)
+}
+
+/** 입사일 n개월 뒤 날짜 (그 달에 없는 날이면 말일) */
+function addMonths(date: string, n: number) {
+  const [y, m, d] = date.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1 + n, 1))
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate()
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
 }
 
 /** 기준일이 속한 연차 기간 [start, end]: 그해 1/1 ~ 12/31 (입사한 해는 입사일부터) */
@@ -57,6 +65,7 @@ export interface LeaveSummary {
   months: number
   entitlement: number
   period: { start: string; end: string }
+  basis: string // 연차수 산정 근거 (화면 표시용)
   used: number // 기준일까지 사용
   planned: number // 기준일 이후 같은 연차 기간 안에 등록된 연차
   remaining: number // entitlement - used
@@ -66,8 +75,22 @@ export interface LeaveSummary {
 export function leaveSummary(hireDate: string, refDate: string, leaves: AnnualLeave[]): LeaveSummary {
   const { years, months } = serviceLength(hireDate, refDate)
   const period = leavePeriod(hireDate, refDate)
-  // 연차수는 그해 1월 1일 기준 근속년수로 정해 한 해 동안 바뀌지 않는다
-  const entitlement = entitlementFor(serviceLength(hireDate, period.start).years)
+  let entitlement: number
+  let basis: string
+  if (refDate.slice(0, 4) === hireDate.slice(0, 4)) {
+    // 입사한 해: 기준일까지 채운 개월 수
+    entitlement = 0
+    for (let k = 1; k <= 11; k++) {
+      const d = addMonths(hireDate, k)
+      if (d > refDate) break
+      if (d >= period.start) entitlement++
+    }
+    basis = '근속 1개월당 1일'
+  } else {
+    // 다음 해부터: 15일 + 그해 1월 1일 기준 근속 2년마다 1일
+    entitlement = entitlementFor(serviceLength(hireDate, period.start).years)
+    basis = `연차 ${entitlement - 3} + 여름휴가 3`
+  }
   let used = 0
   let planned = 0
   for (const l of leaves) {
@@ -77,7 +100,7 @@ export function leaveSummary(hireDate: string, refDate: string, leaves: AnnualLe
       else planned += days
     }
   }
-  return { years, months, entitlement, period, used, planned, remaining: entitlement - used }
+  return { years, months, entitlement, period, basis, used, planned, remaining: entitlement - used }
 }
 
 export function fmtDays(n: number) {
