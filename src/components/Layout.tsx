@@ -27,6 +27,7 @@ type NavEntry = ({ standalone: true } & NavItem) | ({ standalone: false } & NavG
 const NAV: NavEntry[] = [
   { standalone: true, to: '/', label: '메인화면', end: true },
   { standalone: true, to: '/schedule', label: '일정 달력' },
+  { standalone: true, to: '/contacts', label: '업무 연락처' },
   {
     standalone: false,
     key: 'contracts',
@@ -53,11 +54,10 @@ const NAV: NavEntry[] = [
     key: 'info',
     label: '업무지원',
     items: [
-      { to: '/contacts', label: '업무 연락처' },
       { to: '/notices', label: '공지사항' },
       { to: '/education', label: '교육일정' },
-      { to: '/incentives', label: '시상안' },
       { to: '/board', label: '게시판' },
+      { to: '/incentives', label: '시상안' },
     ],
   },
   {
