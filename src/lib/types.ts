@@ -421,11 +421,13 @@ export interface ScheduleEvent {
   repeat: ScheduleRepeat
   repeat_until: string | null
   color: string
+  // visibility='managers' 일 때 이 일정을 볼 수 있게 지정한 직원 id 목록 (등록자는 항상 볼 수 있음)
+  viewer_ids: string[]
   created_at: string
   updated_at: string
 }
 
 // 전체 일정(모든 직원에게 보이는 일정) 등록·수정 권한. hq_admin 은 항상 가능.
 export const SCHEDULE_MANAGE_KEY = 'schedule'
-// '관리자' 공개 일정을 보고 등록할 수 있는 인원. hq_admin 은 항상 포함.
+// '관리자(지정 인원만)' 일정을 등록할 수 있는 인원. hq_admin 은 항상 포함. 볼 사람은 일정마다 viewer_ids 로 지정.
 export const SCHEDULE_MANAGERS_KEY = 'schedule_managers'

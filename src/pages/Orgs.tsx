@@ -943,9 +943,9 @@ export default function Orgs() {
       {isHq && (
         <div className="bg-white rounded-xl shadow p-5 space-y-3">
           <div>
-            <h2 className="font-semibold text-sm">일정 달력 '관리자' 공개 대상</h2>
+            <h2 className="font-semibold text-sm">일정 달력 '관리자' 일정 등록 권한</h2>
             <p className="text-xs text-slate-500 mt-1">
-              일정 달력에서 공개 범위를 '관리자'로 등록한 일정을 보고 등록할 수 있는 인원입니다. 본사관리자는 항상 포함됩니다.
+              일정 달력에서 '관리자(지정 인원만)' 일정을 등록할 수 있는 인원입니다. 볼 사람은 일정을 등록할 때마다 직접 고릅니다. 본사관리자는 항상 등록할 수 있습니다.
             </p>
           </div>
           {members.filter((p) => p.role !== 'hq_admin').length === 0 ? (
@@ -956,7 +956,7 @@ export default function Orgs() {
                 <thead className="bg-slate-100 text-xs text-slate-600">
                   <tr>
                     <th className="text-left px-3 py-2">이름</th>
-                    <th className="text-center px-3 py-2">관리자 일정 열람·등록</th>
+                    <th className="text-center px-3 py-2">관리자 일정 등록</th>
                   </tr>
                 </thead>
                 <tbody>
