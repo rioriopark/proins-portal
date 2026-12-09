@@ -9,6 +9,7 @@ import {
   type AnnualLeave,
   type LeaveType,
   SCHEDULE_MANAGERS_KEY,
+  SCHEDULE_LEAVES_KEY,
   type EducationEvent,
   type ScheduleEvent,
   type ScheduleRepeat,
@@ -83,9 +84,9 @@ const emptyLeaveForm = {
 
 export default function Schedule() {
   const { profile, permissions, canHq } = useAuth()
-  // 연차: 본사 직원은 본인 연차를, 임금명세서 관리 권한자는 본사 직원 누구의 연차든 등록·수정한다
+  // 연차: 본사 직원은 본인 연차를, 임금명세서 관리 권한자·연차 등록 권한자는 본사 직원 누구의 연차든 등록·수정한다
   const isHq = profile?.org_id === 'hq'
-  const canManageLeaves = canHq('wage_statement')
+  const canManageLeaves = canHq('wage_statement') || (isHq && permissions.has(SCHEDULE_LEAVES_KEY))
   const isHqAdmin = profile?.role === 'hq_admin'
   // 공개 범위별로 이 사용자가 볼 수 있는지 = 등록할 수 있는지 (전체 일정은 보기는 누구나, 등록은 권한자만)
   const canUse: Record<ScheduleVisibility, boolean> = {

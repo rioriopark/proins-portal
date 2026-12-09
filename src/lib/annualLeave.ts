@@ -5,7 +5,8 @@ import type { AnnualLeave, LeaveType } from './types'
 // ── 연차 규칙 ───────────────────────────────────────────────
 // · 입사일부터 1년까지: 연차 12일 + 여름휴가 3일 = 15일
 // · 이후 근속 2년마다 1일씩 증가 (근속 2년 16일, 4년 17일, 6년 18일 …)
-// · 연차 기간은 입사일 기준 1년 단위 (예: 입사 4/1 → 매년 4/1 ~ 다음 해 3/31)
+// · 연차는 매년 1월 1일에 초기화되어 그해 12월 31일까지 쓴다 (입사한 해는 입사일부터)
+// · 그해 연차수는 1월 1일 기준 근속년수로 정한다 (입사한 해는 15일)
 export const BASE_LEAVE_DAYS = 15
 
 export const LEAVE_TYPE_LABEL: Record<LeaveType, string> = { full: '연차', am: '오전반차', pm: '오후반차' }
@@ -24,17 +25,11 @@ export function entitlementFor(completedYears: number) {
   return BASE_LEAVE_DAYS + Math.floor(completedYears / 2)
 }
 
-/** 입사일 n주년 날짜 (2/29 입사는 평년에 2/28) */
-function anniversary(hireDate: string, n: number) {
-  const [y, m, d] = hireDate.split('-').map(Number)
-  const last = new Date(Date.UTC(y + n, m, 0)).getUTCDate()
-  return `${y + n}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`
-}
-
-/** 기준일이 속한 연차 기간 [start, end] */
+/** 기준일이 속한 연차 기간 [start, end]: 그해 1/1 ~ 12/31 (입사한 해는 입사일부터) */
 export function leavePeriod(hireDate: string, refDate: string) {
-  const { years } = serviceLength(hireDate, refDate)
-  return { start: anniversary(hireDate, years), end: addDays(anniversary(hireDate, years + 1), -1) }
+  const y = refDate.slice(0, 4)
+  const jan1 = `${y}-01-01`
+  return { start: hireDate > jan1 ? hireDate : jan1, end: `${y}-12-31` }
 }
 
 function isWorkday(date: string) {
@@ -71,7 +66,8 @@ export interface LeaveSummary {
 export function leaveSummary(hireDate: string, refDate: string, leaves: AnnualLeave[]): LeaveSummary {
   const { years, months } = serviceLength(hireDate, refDate)
   const period = leavePeriod(hireDate, refDate)
-  const entitlement = entitlementFor(years)
+  // 연차수는 그해 1월 1일 기준 근속년수로 정해 한 해 동안 바뀌지 않는다
+  const entitlement = entitlementFor(serviceLength(hireDate, period.start).years)
   let used = 0
   let planned = 0
   for (const l of leaves) {

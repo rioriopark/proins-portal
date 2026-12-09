@@ -9,6 +9,7 @@ import {
   roleDisplayLabel,
   STATEMENT_VIEW_OPTIONS,
   SCHEDULE_MANAGERS_KEY,
+  SCHEDULE_LEAVES_KEY,
   type Organization,
   type Profile,
   type Role,
@@ -943,9 +944,13 @@ export default function Orgs() {
       {isHq && (
         <div className="bg-white rounded-xl shadow p-5 space-y-3">
           <div>
-            <h2 className="font-semibold text-sm">일정 달력 '관리자' 일정 등록 권한</h2>
+            <h2 className="font-semibold text-sm">일정 달력 등록 권한</h2>
             <p className="text-xs text-slate-500 mt-1">
-              일정 달력에서 '관리자(지정 인원만)' 일정을 등록할 수 있는 인원입니다. 볼 사람은 일정을 등록할 때마다 직접 고릅니다. 본사관리자는 항상 등록할 수 있습니다.
+              관리자 일정 등록: 일정 달력에서 '관리자(지정 인원만)' 일정을 등록할 수 있는 인원입니다. 볼 사람은 일정을 등록할 때마다 직접 고릅니다.
+              <br />
+              연차 등록: 본사 직원 누구의 연차든 등록·수정·삭제할 수 있는 인원입니다(본사 소속만). 본인 연차는 누구나 등록할 수 있습니다.
+              <br />
+              본사관리자는 둘 다 항상 할 수 있습니다.
             </p>
           </div>
           {members.filter((p) => p.role !== 'hq_admin').length === 0 ? (
@@ -957,6 +962,7 @@ export default function Orgs() {
                   <tr>
                     <th className="text-left px-3 py-2">이름</th>
                     <th className="text-center px-3 py-2">관리자 일정 등록</th>
+                    <th className="text-center px-3 py-2">연차 등록</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -973,6 +979,17 @@ export default function Orgs() {
                             checked={hasGrant(p.id, SCHEDULE_MANAGERS_KEY)}
                             onChange={() => toggleGrant(p.id, SCHEDULE_MANAGERS_KEY)}
                           />
+                        </td>
+                        <td className="text-center px-3 py-2">
+                          {p.org_id === 'hq' ? (
+                            <input
+                              type="checkbox"
+                              checked={hasGrant(p.id, SCHEDULE_LEAVES_KEY)}
+                              onChange={() => toggleGrant(p.id, SCHEDULE_LEAVES_KEY)}
+                            />
+                          ) : (
+                            <span className="text-xs text-slate-300">-</span>
+                          )}
                         </td>
                       </tr>
                     ))}
