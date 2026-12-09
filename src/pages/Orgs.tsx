@@ -8,6 +8,7 @@ import {
   ROLE_LABEL,
   roleDisplayLabel,
   STATEMENT_VIEW_OPTIONS,
+  SCHEDULE_MANAGERS_KEY,
   type Organization,
   type Profile,
   type Role,
@@ -931,6 +932,48 @@ export default function Orgs() {
                             <input type="checkbox" checked={hasGrant(p.id, m.key)} onChange={() => toggleGrant(p.id, m.key)} />
                           </td>
                         ))}
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+      {isHq && (
+        <div className="bg-white rounded-xl shadow p-5 space-y-3">
+          <div>
+            <h2 className="font-semibold text-sm">일정 달력 '관리자' 공개 대상</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              일정 달력에서 공개 범위를 '관리자'로 등록한 일정을 보고 등록할 수 있는 인원입니다. 본사관리자는 항상 포함됩니다.
+            </p>
+          </div>
+          {members.filter((p) => p.role !== 'hq_admin').length === 0 ? (
+            <p className="text-sm text-slate-400 py-4 text-center">지정할 수 있는 직원이 없습니다.</p>
+          ) : (
+            <div className="overflow-x-auto max-h-96">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-100 text-xs text-slate-600">
+                  <tr>
+                    <th className="text-left px-3 py-2">이름</th>
+                    <th className="text-center px-3 py-2">관리자 일정 열람·등록</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {members
+                    .filter((p) => p.role !== 'hq_admin')
+                    .map((p) => (
+                      <tr key={p.id} className="border-t border-slate-100">
+                        <td className="px-3 py-2 font-medium whitespace-nowrap">
+                          {p.name} <span className="text-slate-400 text-xs">({p.email})</span>
+                        </td>
+                        <td className="text-center px-3 py-2">
+                          <input
+                            type="checkbox"
+                            checked={hasGrant(p.id, SCHEDULE_MANAGERS_KEY)}
+                            onChange={() => toggleGrant(p.id, SCHEDULE_MANAGERS_KEY)}
+                          />
+                        </td>
                       </tr>
                     ))}
                 </tbody>
