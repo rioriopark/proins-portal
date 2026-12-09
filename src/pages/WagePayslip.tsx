@@ -139,7 +139,7 @@ export default function WagePayslip() {
   function setNum(key: keyof Fields, value: number) {
     setForm((f) => ({ ...f, [key]: value }))
   }
-  function setText(key: 'emp_no' | 'department', value: string) {
+  function setText(key: 'department', value: string) {
     setForm((f) => ({ ...f, [key]: value }))
   }
   function setDate(key: 'hire_date', value: string) {
@@ -278,18 +278,6 @@ export default function WagePayslip() {
             <div>
               <p className="text-xs text-slate-400">직위</p>
               <p className="font-medium">{target.title || '-'}</p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-400">사번</p>
-              {canEdit ? (
-                <input
-                  value={form.emp_no}
-                  onChange={(e) => setText('emp_no', e.target.value)}
-                  className="w-full border border-slate-200 rounded px-2 py-1 text-sm"
-                />
-              ) : (
-                <p className="font-medium">{form.emp_no || '-'}</p>
-              )}
             </div>
             <div>
               <p className="text-xs text-slate-400">부서</p>
