@@ -865,6 +865,9 @@ export default function Dashboard() {
     return [...byAgent.values()].sort((a, b) => b.premium - a.premium).slice(0, 5)
   }, [sharedContracts, thisMonth, prelimNewRows])
 
+  // 메인화면 '교육 일정': 오늘 이후 가까운 3건
+  const upcomingEdu = useMemo(() => eduEvents.filter((e) => e.event_date >= today).slice(0, 3), [eduEvents, today])
+
   // 메인화면 '이달 일정': 일정 달력(반복·여러 날 펼침) + 교육일정을 이번 달 날짜순으로
   const monthSchedule = useMemo(() => {
     const y = Number(thisYear)
@@ -920,6 +923,7 @@ export default function Dashboard() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+        <div className="flex flex-col gap-3">
         <div className="bg-white rounded-xl shadow p-4">
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm font-semibold">최근 공지사항</p>
@@ -962,6 +966,37 @@ export default function Dashboard() {
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="bg-white rounded-xl shadow p-4 flex-1">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-sm font-semibold">교육 일정</p>
+            <Link to="/education" className="text-xs text-slate-400 hover:underline">
+              업무지원 &gt; 교육일정 바로가기 ›
+            </Link>
+          </div>
+          {upcomingEdu.length === 0 ? (
+            <p className="text-sm text-slate-400 py-6 text-center">예정된 교육 일정이 없습니다.</p>
+          ) : (
+            <ul className="divide-y divide-slate-50">
+              {upcomingEdu.map((e) => (
+                <li key={e.id} className="flex items-center gap-3 py-2.5">
+                  <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-600">교육</span>
+                  <span className="flex-1 text-sm text-slate-700 truncate">{e.title}</span>
+                  <span className="shrink-0 flex items-center gap-1 text-xs text-slate-400">
+                    {e.event_date.slice(5, 10).replace('-', '.')}
+                    {e.event_time && (
+                      <>
+                        <IconClock />
+                        {e.event_time}
+                      </>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         </div>
 
         <div className="flex flex-col gap-3">
