@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { HOLIDAYS } from '../lib/holidays'
-import { WEEKDAYS, addDays, daysInMonth, expand, fromKey, localToday, ymd } from '../lib/scheduleCalendar'
+import { WEEKDAYS, addDays, daysInMonth, expand, fromKey, localToday, ymd, loadHiddenItems, saveHiddenItems } from '../lib/scheduleCalendar'
 import { LEAVE_TYPE_LABEL, countLeaveDays, fmtDays, leaveDays } from '../lib/annualLeave'
 import {
   SCHEDULE_MANAGE_KEY,
@@ -108,21 +108,15 @@ export default function Schedule() {
   const [loading, setLoading] = useState(true)
   const [leaves, setLeaves] = useState<AnnualLeave[]>([])
   // 하단 일정 목록 접기 상태 — 브라우저에 기억해 다음 방문에도 유지
-  // 하단 목록에서 개별로 숨긴 일정 (반복 일정은 전체 회차가 함께 숨겨짐). 달력 칸에는 그대로 보인다.
-  const [hiddenItems, setHiddenItems] = useState<Set<string>>(() => {
-    try {
-      return new Set(JSON.parse(localStorage.getItem('schedule.hiddenItems') ?? '[]') as string[])
-    } catch {
-      return new Set()
-    }
-  })
+  // 하단 목록에서 개별로 숨긴 일정 (반복 일정은 전체 회차가 함께 숨겨짐). 달력 칸에는 그대로 보이고, 메인화면 '이달 일정'에서도 숨겨진다.
+  const [hiddenItems, setHiddenItems] = useState<Set<string>>(loadHiddenItems)
   const [showHiddenItems, setShowHiddenItems] = useState(false)
   function toggleHiddenItem(id: string) {
     setHiddenItems((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
-      localStorage.setItem('schedule.hiddenItems', JSON.stringify([...next]))
+      saveHiddenItems(next)
       return next
     })
   }
