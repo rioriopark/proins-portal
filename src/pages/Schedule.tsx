@@ -102,6 +102,14 @@ export default function Schedule() {
   const [eduEvents, setEduEvents] = useState<EducationEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [leaves, setLeaves] = useState<AnnualLeave[]>([])
+  // 하단 일정 목록 접기 상태 — 브라우저에 기억해 다음 방문에도 유지
+  const [listHidden, setListHidden] = useState(() => localStorage.getItem('schedule.listHidden') === '1')
+  function toggleList() {
+    setListHidden((v) => {
+      localStorage.setItem('schedule.listHidden', v ? '0' : '1')
+      return !v
+    })
+  }
   const [show, setShow] = useState({ private: true, hq: true, managers: true, shared: true, edu: true, leave: true })
 
   // 모달: 새로 등록(editing=null) / 수정(editing=일정) / 보기 전용(viewOnly)
@@ -520,8 +528,15 @@ export default function Schedule() {
       {loading && <p className="text-center text-slate-400 text-sm">불러오는 중…</p>}
 
       <div className="bg-white rounded-xl shadow p-5">
-        <p className="text-sm font-semibold text-slate-800 mb-3">{cursor.m + 1}월 일정 목록</p>
-        {monthList.length === 0 ? (
+        <div className={`flex items-center justify-between ${listHidden ? '' : 'mb-3'}`}>
+          <p className="text-sm font-semibold text-slate-800">
+            {cursor.m + 1}월 일정 목록 <span className="font-normal text-slate-400">({monthList.length}건)</span>
+          </p>
+          <button type="button" onClick={toggleList} className="text-xs text-slate-500 hover:text-slate-800 hover:underline">
+            {listHidden ? '목록 보기 ▾' : '목록 숨기기 ▴'}
+          </button>
+        </div>
+        {listHidden ? null : monthList.length === 0 ? (
           <p className="text-sm text-slate-400 py-4 text-center">이번 달 일정이 없습니다.</p>
         ) : (
           <ul className="divide-y divide-slate-100">
