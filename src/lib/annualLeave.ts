@@ -3,11 +3,10 @@ import { addDays, fromKey } from './scheduleCalendar'
 import type { AnnualLeave, LeaveType } from './types'
 
 // ── 연차 규칙 ───────────────────────────────────────────────
-// · 근속 1년 미만: 입사일부터 근속 1개월마다 1일 (최대 11일, 여름휴가 없음)
-// · 근속 1년 이상: 연차 12일 + 여름휴가 3일 = 15일, 이후 근속 2년마다 1일씩 증가
-// · 연차는 매년 1월 1일에 초기화되어 그해 12월 31일까지 쓴다 (입사한 해는 입사일부터)
-// · 1년 미만인 동안은 그해에 채운 개월 수만큼 쌓이고, 근속 1년이 되는 날부터 15일(+증가분)로 바뀐다
-// · 1년 이상의 2년마다 증가분은 그해 1월 1일 기준 근속년수로 정한다
+// · 입사한 해: 입사일부터 근속 1개월마다 1일 (여름휴가 없음)
+// · 다음 해 1월 1일부터: 연차 12일 + 여름휴가 3일 = 15일, 근속 2년마다 1일씩 증가
+//   (증가분은 그해 1월 1일 기준 근속년수로 정한다)
+// · 연차는 매년 1월 1일에 초기화되어 그해 12월 31일까지 쓴다
 export const BASE_LEAVE_DAYS = 15
 
 export const LEAVE_TYPE_LABEL: Record<LeaveType, string> = { full: '연차', am: '오전반차', pm: '오후반차' }
@@ -78,8 +77,8 @@ export function leaveSummary(hireDate: string, refDate: string, leaves: AnnualLe
   const period = leavePeriod(hireDate, refDate)
   let entitlement: number
   let basis: string
-  if (years < 1) {
-    // 1년 미만: 이 연차 기간 안에서 기준일까지 채운 개월 수
+  if (refDate.slice(0, 4) === hireDate.slice(0, 4)) {
+    // 입사한 해: 기준일까지 채운 개월 수
     entitlement = 0
     for (let k = 1; k <= 11; k++) {
       const d = addMonths(hireDate, k)
@@ -88,7 +87,7 @@ export function leaveSummary(hireDate: string, refDate: string, leaves: AnnualLe
     }
     basis = '근속 1개월당 1일'
   } else {
-    // 1년 이상: 15일 + 그해 1월 1일 기준 근속 2년마다 1일
+    // 다음 해부터: 15일 + 그해 1월 1일 기준 근속 2년마다 1일
     entitlement = entitlementFor(serviceLength(hireDate, period.start).years)
     basis = `연차 ${entitlement - 3} + 여름휴가 3`
   }
