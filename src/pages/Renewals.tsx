@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, fetchAllRows } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import type { Contract, ContractCategory, Organization, Profile } from '../lib/types'
+import type { Contract, ContractCategory, Insurer, Organization, Profile } from '../lib/types'
 import { compareByOrgGradeCode } from '../lib/agentSort'
 
 interface Invite {
@@ -74,6 +74,7 @@ export default function Renewals() {
   const [invites, setInvites] = useState<Invite[]>([])
   const [orgs, setOrgs] = useState<Organization[]>([])
   const [reassignOptions, setReassignOptions] = useState<ReassignOption[]>([])
+  const [insurers, setInsurers] = useState<Insurer[]>([])
   const [loading, setLoading] = useState(true)
   const [period, setPeriod] = useState('this_month')
   const [customFrom, setCustomFrom] = useState(() => new Date().toISOString().slice(0, 10))
@@ -89,6 +90,10 @@ export default function Renewals() {
         supabase.from('contracts').select('*').in('category', ['일반', '자동차']).range(from, to),
       )
       setContracts(data)
+      // 갱신완료 확정 시 다른 보험사로 갱신하는 경우 보험사를 고를 수 있도록 마스터 목록을 불러온다.
+      // (계약관리와 같은 목록을 써서 보험사 확정 계약과 표기가 맞아야 예비계약 자동확정이 된다)
+      const { data: ins } = await supabase.from('insurers').select('*').order('sort_order')
+      setInsurers(ins ?? [])
       if (canManage) {
         const [{ data: p }, { data: i }, { data: o }] = await Promise.all([
           supabase.from('profiles').select('*').order('name'),
@@ -184,7 +189,7 @@ export default function Renewals() {
   // 갱신완료는 새로 발급된 증권번호·보험료를 받아야 하므로, 선택 즉시 처리하지 않고
   // 기존 값은 지운 입력창을 열어 새 값을 직접 입력받는다.
   const [renewingId, setRenewingId] = useState<string | null>(null)
-  const [renewForm, setRenewForm] = useState({ policy_no: '', premium: '', expiry_date: '' })
+  const [renewForm, setRenewForm] = useState({ policy_no: '', premium: '', expiry_date: '', company: '' })
   const [renewSaving, setRenewSaving] = useState(false)
 
   // 갱신불가/보류/건별계약처럼 새 증권번호·보험료 입력이 필요 없는 상태는 바로 저장한다.
@@ -202,7 +207,7 @@ export default function Renewals() {
   // 이미 실제 값이 있으면 그대로 보여줘서 필요시에만 고치게 한다.
   function startRenewal(c: Contract, expiry: string, estimated: boolean) {
     setRenewingId(c.id)
-    setRenewForm({ policy_no: '', premium: '', expiry_date: estimated ? '' : expiry })
+    setRenewForm({ policy_no: '', premium: '', expiry_date: estimated ? '' : expiry, company: c.company ?? '' })
   }
   function cancelRenewal() {
     setRenewingId(null)
@@ -215,6 +220,11 @@ export default function Renewals() {
     const policy_no = renewForm.policy_no.trim()
     const premium = Number(renewForm.premium)
     const expiry_date = renewForm.expiry_date.trim()
+    const company = renewForm.company.trim()
+    if (!company) {
+      alert('보험사를 선택해주세요.')
+      return
+    }
     if (!expiry_date) {
       alert('실제 만기예정일을 입력해주세요.')
       return
@@ -252,7 +262,8 @@ export default function Renewals() {
         month: receipt_date.slice(0, 7),
         category: c.category,
         type: '계속',
-        company: c.company,
+        // 다른 보험사로 갱신한 경우 새 보험사로 예비계약을 등록해 그 보험사 확정 계약과 매칭되게 한다.
+        company,
         policy_no,
         customer_name: c.customer_name,
         receipt_date,
@@ -507,7 +518,29 @@ export default function Renewals() {
                               </>
                             )}
                           </td>
-                          <td className="px-4 py-1.5">{c.company}</td>
+                          <td className="px-4 py-1.5">
+                            {editing ? (
+                              <select
+                                value={renewForm.company}
+                                onChange={(e) => setRenewForm((f) => ({ ...f, company: e.target.value }))}
+                                className="border border-slate-300 rounded px-1.5 py-1 text-xs bg-white"
+                              >
+                                {!renewForm.company && <option value="">보험사 선택…</option>}
+                                {renewForm.company && !insurers.some((ins) => ins.name === renewForm.company) && (
+                                  <option value={renewForm.company}>{renewForm.company}</option>
+                                )}
+                                {insurers
+                                  .filter((ins) => ins.name)
+                                  .map((ins) => (
+                                    <option key={ins.id} value={ins.name}>
+                                      {ins.name}
+                                    </option>
+                                  ))}
+                              </select>
+                            ) : (
+                              c.company
+                            )}
+                          </td>
                           <td className="px-4 py-1.5">{c.product_name}</td>
                           <td className="px-4 py-1.5">{c.customer_name}</td>
                           <td className="px-4 py-1.5">{c.category}</td>
