@@ -5,7 +5,7 @@ import { buildShareMap, expandShares, fetchContractShares, type ShareMap } from 
 import { useAuth } from '../lib/auth'
 import NoticeAttachments from '../components/NoticeAttachments'
 import type { Banner, BoardPost, Contract, ContractType, EducationEvent, Incentive, Insurer, Organization, Profile, ScheduleEvent } from '../lib/types'
-import { WEEKDAYS, daysInMonth, expand, fromKey, ymd } from '../lib/scheduleCalendar'
+import { WEEKDAYS, daysInMonth, expand, fromKey, ymd, loadHiddenItems } from '../lib/scheduleCalendar'
 import { topLevelOrgId } from '../lib/agentSort'
 import { effectiveContractType } from '../lib/contractType'
 import dbLogo from '../assets/insurer-logos/db.png'
@@ -875,12 +875,16 @@ export default function Dashboard() {
     const from = ymd(y, m0, 1)
     const to = ymd(y, m0, daysInMonth(y, m0))
     const items: { key: string; date: string; time: string; title: string; edu: boolean }[] = []
+    // 일정 달력 목록에서 숨긴 일정은 여기서도 숨긴다 (메인화면에 들어올 때마다 다시 읽음)
+    const hidden = loadHiddenItems()
     for (const e of scheduleEvents) {
+      if (hidden.has(`ev:${e.id}`)) continue
       for (const o of expand(e, from, to)) {
         if (!o.continued) items.push({ key: `${e.id}-${o.date}`, date: o.date, time: e.event_time, title: e.title, edu: false })
       }
     }
     for (const e of eduEvents) {
+      if (hidden.has(`edu:${e.id}`)) continue
       if (e.event_date >= from && e.event_date <= to) {
         items.push({ key: `edu-${e.id}`, date: e.event_date, time: e.event_time, title: e.title, edu: true })
       }

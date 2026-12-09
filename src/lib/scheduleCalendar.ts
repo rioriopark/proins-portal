@@ -67,3 +67,17 @@ export function expand(e: ScheduleEvent, from: string, to: string): { date: stri
   }
   return out
 }
+
+// 일정 달력 하단 목록에서 '숨기기'한 일정 id 목록(브라우저 localStorage). 메인화면 '이달 일정'도 같은 목록을 따른다.
+// id 형식: 'ev:<schedule_events.id>' / 'edu:<education_events.id>' / 'leave:<annual_leaves.id>'
+export const HIDDEN_ITEMS_KEY = 'schedule.hiddenItems'
+export function loadHiddenItems(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_ITEMS_KEY) ?? '[]') as string[])
+  } catch {
+    return new Set()
+  }
+}
+export function saveHiddenItems(ids: Set<string>) {
+  localStorage.setItem(HIDDEN_ITEMS_KEY, JSON.stringify([...ids]))
+}
