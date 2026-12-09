@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { HOLIDAYS } from '../lib/holidays'
 import {
   SCHEDULE_MANAGE_KEY,
+  SCHEDULE_MANAGERS_KEY,
   type EducationEvent,
   type ScheduleEvent,
   type ScheduleRepeat,
@@ -48,6 +49,22 @@ const COLORS: Record<string, { label: string; chip: string; dot: string }> = {
   purple: { label: '보라', chip: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500' },
 }
 const EDU_CHIP = 'bg-sky-50 text-sky-700 border border-sky-200'
+
+const VISIBILITY_LABEL: Record<ScheduleVisibility, string> = {
+  private: '개인',
+  hq: '프로인스컴퍼니',
+  managers: '관리자',
+  shared: '전체',
+}
+const VISIBILITY_OPTIONS: { key: ScheduleVisibility; label: string; denied: string }[] = [
+  { key: 'private', label: '개인 (나만 보기)', denied: '' },
+  { key: 'hq', label: '프로인스컴퍼니 (본사 직원만)', denied: '본사(프로인스컴퍼니) 소속 직원만 등록할 수 있습니다.' },
+  { key: 'managers', label: '관리자 (지정 인원만)', denied: '본사관리자와 조직관리에서 지정된 인원만 등록할 수 있습니다.' },
+  { key: 'shared', label: '전체 (모든 직원)', denied: '본사관리자 또는 권한을 받은 사람만 등록할 수 있습니다.' },
+]
+
+// 달력 칸에서 공개 범위를 구분하는 표시 (개인은 표시 없음)
+const VIS_ICON: Record<ScheduleVisibility, string> = { private: '', hq: '🏢', managers: '🔒', shared: '📌' }
 
 const REPEAT_LABEL: Record<ScheduleRepeat, string> = { none: '반복 없음', monthly: '매월', yearly: '매년' }
 
@@ -117,14 +134,21 @@ const emptyForm = {
 
 export default function Schedule() {
   const { profile, permissions } = useAuth()
-  const canShared = profile?.role === 'hq_admin' || permissions.has(SCHEDULE_MANAGE_KEY)
+  const isHqAdmin = profile?.role === 'hq_admin'
+  // 공개 범위별로 이 사용자가 볼 수 있는지 = 등록할 수 있는지 (전체 일정은 보기는 누구나, 등록은 권한자만)
+  const canUse: Record<ScheduleVisibility, boolean> = {
+    private: !!profile,
+    hq: profile?.org_id === 'hq',
+    managers: isHqAdmin || permissions.has(SCHEDULE_MANAGERS_KEY),
+    shared: isHqAdmin || permissions.has(SCHEDULE_MANAGE_KEY),
+  }
   const today = localToday()
 
   const [cursor, setCursor] = useState(() => ({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 }))
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [eduEvents, setEduEvents] = useState<EducationEvent[]>([])
   const [loading, setLoading] = useState(true)
-  const [show, setShow] = useState({ private: true, shared: true, edu: true })
+  const [show, setShow] = useState({ private: true, hq: true, managers: true, shared: true, edu: true })
 
   // 모달: 새로 등록(editing=null) / 수정(editing=일정) / 보기 전용(viewOnly)
   const [modalOpen, setModalOpen] = useState(false)
@@ -167,8 +191,7 @@ export default function Schedule() {
       map.set(o.date, list)
     }
     for (const e of events) {
-      if (e.visibility === 'private' && !show.private) continue
-      if (e.visibility === 'shared' && !show.shared) continue
+      if (!show[e.visibility]) continue
       for (const { date, continued } of expand(e, grid.from, grid.to)) {
         push({
           key: `${e.id}-${date}`,
@@ -215,7 +238,10 @@ export default function Schedule() {
 
   function canEdit(e: ScheduleEvent) {
     if (!profile) return false
-    return e.visibility === 'shared' ? canShared : e.owner_id === profile.id
+    // DB 정책(can_edit_schedule)과 같은 기준: 전체는 권한자, 개인은 본인, 본사·관리자는 본인 또는 본사관리자
+    if (e.visibility === 'shared') return canUse.shared
+    if (e.visibility === 'private') return e.owner_id === profile.id
+    return canUse[e.visibility] && (e.owner_id === profile.id || isHqAdmin)
   }
 
   function openCreate(date: string) {
@@ -239,7 +265,7 @@ export default function Schedule() {
         title: e.title,
         lines: [
           `${e.start_date}${e.end_date ? ' ~ ' + e.end_date : ''}${e.event_time ? ' ' + e.event_time : ''}`,
-          `${e.visibility === 'shared' ? '전체 일정' : '개인 일정'} · ${REPEAT_LABEL[e.repeat]}`,
+          `공개 범위: ${VISIBILITY_LABEL[e.visibility] ?? e.visibility} · ${REPEAT_LABEL[e.repeat]}`,
           ...(e.memo ? [e.memo] : []),
         ],
       })
@@ -277,7 +303,7 @@ export default function Schedule() {
       start_date: form.start_date,
       end_date: form.end_date && form.end_date !== form.start_date ? form.end_date : null,
       event_time: form.event_time,
-      visibility: canShared ? form.visibility : 'private',
+      visibility: canUse[form.visibility] ? form.visibility : 'private',
       repeat: form.repeat,
       repeat_until: form.repeat !== 'none' && form.repeat_until ? form.repeat_until : null,
       color: form.color,
@@ -311,7 +337,7 @@ export default function Schedule() {
         <div>
           <h1 className="text-xl font-bold text-slate-800">일정 달력</h1>
           <p className="text-sm text-slate-500 mt-1">
-            날짜를 누르면 일정을 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 개인 일정은 본인에게만 보입니다.
+            날짜를 누르면 일정을 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 공개 범위(개인·프로인스컴퍼니·관리자·전체)에 따라 보이는 사람이 달라집니다.
           </p>
         </div>
         <button
@@ -322,37 +348,51 @@ export default function Schedule() {
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <button onClick={() => moveMonth(-1)} className="w-8 h-8 rounded-md border border-slate-300 bg-white hover:bg-slate-50" aria-label="이전 달">
-            ‹
-          </button>
-          <h2 className="text-lg font-bold text-slate-800 min-w-32 text-center">
-            {cursor.y}년 {cursor.m + 1}월
-          </h2>
-          <button onClick={() => moveMonth(1)} className="w-8 h-8 rounded-md border border-slate-300 bg-white hover:bg-slate-50" aria-label="다음 달">
-            ›
-          </button>
-          <button
-            onClick={() => setCursor({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 })}
-            className="ml-1 px-3 h-8 rounded-md border border-slate-300 bg-white text-sm hover:bg-slate-50"
-          >
-            오늘
-          </button>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <button onClick={() => moveMonth(-1)} className="w-8 h-8 rounded-md border border-slate-300 bg-white hover:bg-slate-50" aria-label="이전 달">
+              ‹
+            </button>
+            <h2 className="text-lg font-bold text-slate-800 min-w-32 text-center">
+              {cursor.y}년 {cursor.m + 1}월
+            </h2>
+            <button onClick={() => moveMonth(1)} className="w-8 h-8 rounded-md border border-slate-300 bg-white hover:bg-slate-50" aria-label="다음 달">
+              ›
+            </button>
+            <button
+              onClick={() => setCursor({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 })}
+              className="ml-1 px-3 h-8 rounded-md border border-slate-300 bg-white text-sm hover:bg-slate-50"
+            >
+              오늘
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+            {(
+              [
+                ['private', '개인'],
+                ['hq', '프로인스컴퍼니'],
+                ['managers', '관리자'],
+                ['shared', '전체'],
+                ['edu', '교육일정'],
+              ] as const
+            )
+              .filter(([k]) => k === 'edu' || k === 'private' || k === 'shared' || canUse[k])
+              .map(([k, label]) => (
+              <label key={k} className="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={show[k]} onChange={() => setShow((s) => ({ ...s, [k]: !s[k] }))} />
+                {label}
+              </label>
+            ))}
+          </div>
         </div>
-        <div className="flex items-center gap-4 text-sm text-slate-600">
-          {(
-            [
-              ['private', '내 일정'],
-              ['shared', '전체 일정'],
-              ['edu', '교육일정'],
-            ] as const
-          ).map(([k, label]) => (
-            <label key={k} className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={show[k]} onChange={() => setShow((s) => ({ ...s, [k]: !s[k] }))} />
-              {label}
-            </label>
-          ))}
+        <div className="flex gap-3">
+          {[-1, 1].map((d) => {
+            const n = cursor.m + d
+            const y = cursor.y + Math.floor(n / 12)
+            const m = ((n % 12) + 12) % 12
+            return <MiniMonth key={d} year={y} month0={m} today={today} onClick={() => moveMonth(d)} />
+          })}
         </div>
       </div>
 
@@ -401,7 +441,7 @@ export default function Schedule() {
                     >
                       {o.continued && '↳ '}
                       {o.time && <span className="font-semibold mr-1">{o.time}</span>}
-                      {o.event?.visibility === 'shared' && !o.continued && <span className="mr-0.5">📌</span>}
+                      {o.event && o.event.visibility !== 'private' && !o.continued && <span className="mr-0.5">{VIS_ICON[o.event.visibility]}</span>}
                       {o.title}
                     </button>
                   ))}
@@ -431,7 +471,7 @@ export default function Schedule() {
                     <span className="flex items-center gap-1.5 text-sm text-slate-800">
                       <span className={`w-2 h-2 rounded-full shrink-0 ${o.edu ? 'bg-sky-500' : (COLORS[o.event!.color] ?? COLORS.slate).dot}`} />
                       {o.title}
-                      {o.event?.visibility === 'shared' && <span className="text-[11px] text-slate-400">전체</span>}
+                      {o.event && o.event.visibility !== 'private' && <span className="text-[11px] text-slate-400">{VISIBILITY_LABEL[o.event.visibility]}</span>}
                       {o.event && o.event.repeat !== 'none' && <span className="text-[11px] text-slate-400">{REPEAT_LABEL[o.event.repeat]}</span>}
                     </span>
                     {o.event?.memo && <span className="block text-xs text-slate-500 mt-0.5 whitespace-pre-line">{o.event.memo}</span>}
@@ -531,24 +571,19 @@ export default function Schedule() {
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-4">
-                  <div className="flex items-center gap-3 text-sm text-slate-700">
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="radio"
-                        checked={form.visibility === 'private'}
-                        onChange={() => setForm((f) => ({ ...f, visibility: 'private' }))}
-                      />
-                      개인 (나만 보기)
-                    </label>
-                    <label className={`flex items-center gap-1.5 ${canShared ? '' : 'opacity-40'}`} title={canShared ? '' : '전체 일정은 본사관리자 또는 권한을 받은 사람만 등록할 수 있습니다.'}>
-                      <input
-                        type="radio"
-                        disabled={!canShared}
-                        checked={form.visibility === 'shared'}
-                        onChange={() => setForm((f) => ({ ...f, visibility: 'shared' }))}
-                      />
-                      전체 (모든 직원)
-                    </label>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm text-slate-700">
+                    {VISIBILITY_OPTIONS.map((v) => (
+                      <label key={v.key} className={`flex items-center gap-1.5 ${canUse[v.key] ? '' : 'opacity-40'}`} title={canUse[v.key] ? '' : v.denied}>
+                        <input
+                          type="radio"
+                          name="visibility"
+                          disabled={!canUse[v.key]}
+                          checked={form.visibility === v.key}
+                          onChange={() => setForm((f) => ({ ...f, visibility: v.key }))}
+                        />
+                        {v.label}
+                      </label>
+                    ))}
                   </div>
                   <div className="flex items-center gap-1.5">
                     {Object.entries(COLORS).map(([k, c]) => (
@@ -588,5 +623,46 @@ export default function Schedule() {
         </div>
       )}
     </div>
+  )
+}
+
+// 탁상 달력 상단처럼 전월·익월을 작게 보여주는 미니 달력. 누르면 그 달로 이동한다.
+function MiniMonth({ year, month0, today, onClick }: { year: number; month0: number; today: string; onClick: () => void }) {
+  const first = ymd(year, month0, 1)
+  const firstDow = fromKey(first).getUTCDay()
+  const dim = daysInMonth(year, month0)
+  const cells: (string | null)[] = [...Array(firstDow).fill(null), ...Array.from({ length: dim }, (_, i) => ymd(year, month0, i + 1))]
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`${year}년 ${month0 + 1}월로 이동`}
+      className="bg-white rounded-lg shadow-sm border border-slate-200 px-2.5 py-2 hover:border-slate-400 text-left"
+    >
+      <p className="text-xs font-bold text-slate-700 mb-1">
+        {month0 + 1}월 <span className="font-normal text-slate-400">{year}</span>
+      </p>
+      <div className="grid grid-cols-7 gap-x-1 text-[10px] leading-4 text-center tabular-nums">
+        {WEEKDAYS.map((w, i) => (
+          <span key={w} className={i === 0 ? 'text-red-400' : i === 6 ? 'text-blue-400' : 'text-slate-400'}>
+            {w}
+          </span>
+        ))}
+        {cells.map((d, i) =>
+          d ? (
+            <span
+              key={d}
+              className={`w-4 ${
+                d === today ? 'bg-slate-800 text-white rounded-full' : i % 7 === 0 || HOLIDAYS[d] ? 'text-red-500' : i % 7 === 6 ? 'text-blue-500' : 'text-slate-600'
+              }`}
+            >
+              {Number(d.slice(8))}
+            </span>
+          ) : (
+            <span key={`b${i}`} />
+          )
+        )}
+      </div>
+    </button>
   )
 }

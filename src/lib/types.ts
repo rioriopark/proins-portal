@@ -405,7 +405,8 @@ export interface RepresentativeProduct {
 }
 
 // 일정 달력 (supabase/schedule-events.sql)
-export type ScheduleVisibility = 'private' | 'shared'
+// private: 나만 / hq: 프로인스컴퍼니(본사 소속 직원) / managers: 관리자(본사관리자 + 조직관리에서 지정한 인원) / shared: 모든 직원
+export type ScheduleVisibility = 'private' | 'hq' | 'managers' | 'shared'
 export type ScheduleRepeat = 'none' | 'monthly' | 'yearly'
 
 export interface ScheduleEvent {
@@ -426,3 +427,5 @@ export interface ScheduleEvent {
 
 // 전체 일정(모든 직원에게 보이는 일정) 등록·수정 권한. hq_admin 은 항상 가능.
 export const SCHEDULE_MANAGE_KEY = 'schedule'
+// '관리자' 공개 일정을 보고 등록할 수 있는 인원. hq_admin 은 항상 포함.
+export const SCHEDULE_MANAGERS_KEY = 'schedule_managers'
