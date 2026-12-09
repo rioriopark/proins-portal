@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { HOLIDAYS } from '../lib/holidays'
+import { WEEKDAYS, addDays, daysInMonth, expand, fromKey, localToday, ymd } from '../lib/scheduleCalendar'
 import {
   SCHEDULE_MANAGE_KEY,
   SCHEDULE_MANAGERS_KEY,
@@ -11,33 +12,6 @@ import {
   type ScheduleVisibility,
 } from '../lib/types'
 
-// ── 날짜 유틸: 시간대 영향을 받지 않게 'YYYY-MM-DD' 문자열과 UTC Date 로만 다룬다 ──
-function toKey(d: Date) {
-  return d.toISOString().slice(0, 10)
-}
-function fromKey(key: string) {
-  return new Date(key + 'T00:00:00Z')
-}
-function addDays(key: string, n: number) {
-  const d = fromKey(key)
-  d.setUTCDate(d.getUTCDate() + n)
-  return toKey(d)
-}
-function diffDays(a: string, b: string) {
-  return Math.round((fromKey(b).getTime() - fromKey(a).getTime()) / 86400000)
-}
-function daysInMonth(year: number, month0: number) {
-  return new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate()
-}
-function ymd(year: number, month0: number, day: number) {
-  return toKey(new Date(Date.UTC(year, month0, Math.min(day, daysInMonth(year, month0)))))
-}
-function localToday() {
-  const n = new Date()
-  return ymd(n.getFullYear(), n.getMonth(), n.getDate())
-}
-
-const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 
 // tailwind 가 클래스를 찾을 수 있게 전체 문자열로 적는다
 const COLORS: Record<string, { label: string; chip: string; dot: string }> = {
@@ -80,45 +54,6 @@ interface Occurrence {
   continued: boolean // 여러 날 일정의 둘째 날 이후
 }
 
-// 반복·여러 날 일정을 [from, to] 범위 안의 날짜별 항목으로 펼친다
-function expand(e: ScheduleEvent, from: string, to: string): { date: string; continued: boolean }[] {
-  const span = e.end_date ? Math.max(0, diffDays(e.start_date, e.end_date)) : 0
-  const starts: string[] = []
-  const until = e.repeat_until ?? '9999-12-31'
-  const s = fromKey(e.start_date)
-  const startDay = s.getUTCDate()
-  const fromD = fromKey(addDays(from, -span))
-  const toD = fromKey(to)
-
-  if (e.repeat === 'none') {
-    starts.push(e.start_date)
-  } else if (e.repeat === 'monthly') {
-    let y = fromD.getUTCFullYear()
-    let m = fromD.getUTCMonth()
-    while (y < toD.getUTCFullYear() || (y === toD.getUTCFullYear() && m <= toD.getUTCMonth())) {
-      starts.push(ymd(y, m, startDay))
-      m++
-      if (m > 11) {
-        m = 0
-        y++
-      }
-    }
-  } else {
-    for (let y = fromD.getUTCFullYear(); y <= toD.getUTCFullYear(); y++) {
-      starts.push(ymd(y, s.getUTCMonth(), startDay))
-    }
-  }
-
-  const out: { date: string; continued: boolean }[] = []
-  for (const st of starts) {
-    if (st < e.start_date || st > until) continue
-    for (let i = 0; i <= span; i++) {
-      const d = addDays(st, i)
-      if (d >= from && d <= to) out.push({ date: d, continued: i > 0 })
-    }
-  }
-  return out
-}
 
 const emptyForm = {
   title: '',
