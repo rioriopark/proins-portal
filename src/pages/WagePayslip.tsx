@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import WageBulkImport from '../components/WageBulkImport'
-import type { Profile, WageCalcNote, WageCustomDeduction, WageStatement } from '../lib/types'
+import { fmtDays, leaveSummary } from '../lib/annualLeave'
+import { daysInMonth } from '../lib/scheduleCalendar'
+import type { AnnualLeave, Profile, WageCalcNote, WageCustomDeduction, WageStatement } from '../lib/types'
 
 function thisMonth() {
   const d = new Date()
@@ -73,6 +75,9 @@ export default function WagePayslip() {
   const [saving, setSaving] = useState(false)
   const [bulkOpen, setBulkOpen] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  // 이 달 명세서에 입사일이 비어 있으면 이전 달 명세서의 입사일을 쓴다
+  const [lastHireDate, setLastHireDate] = useState<string | null>(null)
+  const [leaves, setLeaves] = useState<AnnualLeave[]>([])
 
   // 임금명세서는 본사(hq) 소속 임직원 전용이라 canHq()로 조직까지 확인한다(canEdit는
   // Fields 등 다른 곳에서 기존 이름을 그대로 참조해 이름은 유지).
@@ -101,6 +106,22 @@ export default function WagePayslip() {
       .eq('month', month)
       .maybeSingle()
       .then(({ data }) => setForm(data ? { ...ZERO, ...data } : ZERO))
+    supabase
+      .from('wage_statements')
+      .select('hire_date')
+      .eq('profile_id', targetId)
+      .not('hire_date', 'is', null)
+      .order('month', { ascending: false })
+      .limit(1)
+      .then(({ data }) => setLastHireDate(data?.[0]?.hire_date ?? null))
+    supabase
+      .from('annual_leaves')
+      .select('*')
+      .eq('profile_id', targetId)
+      .then(({ data, error }) => {
+        if (error) console.error('연차 불러오기 실패:', error)
+        setLeaves(data ?? [])
+      })
     if (targetId === profile?.id) setTarget(profile)
     else setTarget(staff.find((a) => a.id === targetId) ?? null)
   }, [targetId, month, staff, profile, reloadKey])
@@ -110,13 +131,18 @@ export default function WagePayslip() {
   const deductionTotal = DEDUCTION_SUM_FIELDS.reduce((s, k) => s + Number(form[k] || 0), 0) + customDeductionTotal
   const netPay = payTotal - deductionTotal
 
+  // 연차: 해당 월 말일 기준 근속년수·연차수·남은 연차수
+  const hireDate = form.hire_date || lastHireDate
+  const monthEnd = `${month}-${String(daysInMonth(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1)).padStart(2, '0')}`
+  const leave = hireDate && hireDate <= monthEnd ? leaveSummary(hireDate, monthEnd, leaves) : null
+
   function setNum(key: keyof Fields, value: number) {
     setForm((f) => ({ ...f, [key]: value }))
   }
   function setText(key: 'emp_no' | 'department', value: string) {
     setForm((f) => ({ ...f, [key]: value }))
   }
-  function setDate(key: 'pay_date' | 'hire_date', value: string) {
+  function setDate(key: 'hire_date', value: string) {
     setForm((f) => ({ ...f, [key]: value || null }))
   }
   function updateNotes(rows: WageCalcNote[]) {
@@ -291,16 +317,29 @@ export default function WagePayslip() {
               )}
             </div>
             <div>
-              <p className="text-xs text-slate-400">지급일</p>
-              {canEdit ? (
-                <input
-                  type="date"
-                  value={form.pay_date ?? ''}
-                  onChange={(e) => setDate('pay_date', e.target.value)}
-                  className="w-full border border-slate-200 rounded px-2 py-1 text-sm"
-                />
-              ) : (
-                <p className="font-medium">{form.pay_date || '-'}</p>
+              <p className="text-xs text-slate-400">근속년수</p>
+              <p className="font-medium">
+                {!hireDate ? '-' : !leave ? '입사 전' : `${leave.years}년 ${leave.months}개월`}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-400">연차수</p>
+              <p className="font-medium">{leave ? `${leave.entitlement}일` : '-'}</p>
+              {leave && (
+                <p className="text-[11px] text-slate-400">
+                  {leave.period.start} ~ {leave.period.end}
+                </p>
+              )}
+            </div>
+            <div>
+              <p className="text-xs text-slate-400">남은 연차수</p>
+              <p className={`font-medium ${leave && leave.remaining < 0 ? 'text-red-600' : ''}`}>
+                {leave ? `${fmtDays(leave.remaining)}일` : '-'}
+              </p>
+              {leave && (
+                <p className="text-[11px] text-slate-400">
+                  사용 {fmtDays(leave.used)}일{leave.planned > 0 && ` · 이후 예정 ${fmtDays(leave.planned)}일`}
+                </p>
               )}
             </div>
           </div>
