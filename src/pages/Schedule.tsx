@@ -3,8 +3,11 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { HOLIDAYS } from '../lib/holidays'
 import { WEEKDAYS, addDays, daysInMonth, expand, fromKey, localToday, ymd } from '../lib/scheduleCalendar'
+import { LEAVE_TYPE_LABEL, countLeaveDays, fmtDays, leaveDays } from '../lib/annualLeave'
 import {
   SCHEDULE_MANAGE_KEY,
+  type AnnualLeave,
+  type LeaveType,
   SCHEDULE_MANAGERS_KEY,
   type EducationEvent,
   type ScheduleEvent,
@@ -23,6 +26,7 @@ const COLORS: Record<string, { label: string; chip: string; dot: string }> = {
   purple: { label: '보라', chip: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500' },
 }
 const EDU_CHIP = 'bg-sky-50 text-sky-700 border border-sky-200'
+const LEAVE_CHIP = 'bg-teal-50 text-teal-800 border border-teal-200'
 
 const VISIBILITY_LABEL: Record<ScheduleVisibility, string> = {
   private: '개인',
@@ -51,6 +55,7 @@ interface Occurrence {
   chip: string
   event?: ScheduleEvent
   edu?: EducationEvent
+  leave?: AnnualLeave
   continued: boolean // 여러 날 일정의 둘째 날 이후
 }
 
@@ -68,8 +73,19 @@ const emptyForm = {
   viewer_ids: [] as string[],
 }
 
+const emptyLeaveForm = {
+  profile_id: '',
+  start_date: '',
+  end_date: '',
+  leave_type: 'full' as LeaveType,
+  memo: '',
+}
+
 export default function Schedule() {
-  const { profile, permissions } = useAuth()
+  const { profile, permissions, canHq } = useAuth()
+  // 연차: 본사 직원은 본인 연차를, 임금명세서 관리 권한자는 본사 직원 누구의 연차든 등록·수정한다
+  const isHq = profile?.org_id === 'hq'
+  const canManageLeaves = canHq('wage_statement')
   const isHqAdmin = profile?.role === 'hq_admin'
   // 공개 범위별로 이 사용자가 볼 수 있는지 = 등록할 수 있는지 (전체 일정은 보기는 누구나, 등록은 권한자만)
   const canUse: Record<ScheduleVisibility, boolean> = {
@@ -84,13 +100,18 @@ export default function Schedule() {
   const [events, setEvents] = useState<ScheduleEvent[]>([])
   const [eduEvents, setEduEvents] = useState<EducationEvent[]>([])
   const [loading, setLoading] = useState(true)
-  const [show, setShow] = useState({ private: true, hq: true, managers: true, shared: true, edu: true })
+  const [leaves, setLeaves] = useState<AnnualLeave[]>([])
+  const [show, setShow] = useState({ private: true, hq: true, managers: true, shared: true, edu: true, leave: true })
 
   // 모달: 새로 등록(editing=null) / 수정(editing=일정) / 보기 전용(viewOnly)
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<ScheduleEvent | null>(null)
   const [viewOnly, setViewOnly] = useState<{ title: string; lines: string[] } | null>(null)
   const [form, setForm] = useState(emptyForm)
+  // 등록 모달 종류: 일정 / 연차
+  const [mode, setMode] = useState<'event' | 'leave'>('event')
+  const [editingLeave, setEditingLeave] = useState<AnnualLeave | null>(null)
+  const [leaveForm, setLeaveForm] = useState(emptyLeaveForm)
   const [saving, setSaving] = useState(false)
   // '관리자(지정 인원만)' 일정의 볼 사람 선택용 직원 목록
   const [people, setPeople] = useState<{ id: string; name: string; title: string; org_id: string }[]>([])
@@ -99,12 +120,15 @@ export default function Schedule() {
 
   async function load() {
     setLoading(true)
-    const [{ data: ev, error }, { data: edu }, { data: ppl }] = await Promise.all([
+    const [{ data: ev, error }, { data: edu }, { data: ppl }, { data: lv, error: lvError }] = await Promise.all([
       supabase.from('schedule_events').select('*').order('start_date'),
       supabase.from('education_events').select('*').order('event_date'),
       supabase.from('profiles').select('id, name, title, org_id').order('name'),
+      isHq ? supabase.from('annual_leaves').select('*').order('start_date') : Promise.resolve({ data: [], error: null }),
     ])
     setPeople(ppl ?? [])
+    if (lvError) console.error('연차 불러오기 실패:', lvError)
+    setLeaves((lv as AnnualLeave[] | null) ?? [])
     if (error) console.error('일정 불러오기 실패:', error)
     setEvents(ev ?? [])
     setEduEvents(edu ?? [])
@@ -113,7 +137,8 @@ export default function Schedule() {
 
   useEffect(() => {
     load()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHq])
 
   // 화면에 보이는 6주(또는 5주) 범위
   const grid = useMemo(() => {
@@ -160,11 +185,21 @@ export default function Schedule() {
         })
       }
     }
+    if (show.leave) {
+      for (const l of leaves) {
+        const who = peopleName.get(l.profile_id) ?? ''
+        const label = `${LEAVE_TYPE_LABEL[l.leave_type]} · ${who}`
+        leaveDays(l).forEach(({ date }, i) => {
+          if (date < grid.from || date > grid.to) return
+          push({ key: `leave-${l.id}-${date}`, date, time: '', title: label, chip: LEAVE_CHIP, leave: l, continued: i > 0 })
+        })
+      }
+    }
     for (const list of map.values()) {
       list.sort((a, b) => Number(a.continued) - Number(b.continued) || (a.time || '99').localeCompare(b.time || '99'))
     }
     return map
-  }, [events, eduEvents, grid, show])
+  }, [events, eduEvents, leaves, peopleName, grid, show])
 
   const monthPrefix = ymd(cursor.y, cursor.m, 1).slice(0, 7)
   const monthList = grid.days
@@ -187,10 +222,17 @@ export default function Schedule() {
     return canUse.hq && (e.owner_id === profile.id || isHqAdmin)
   }
 
+  function canEditLeave(l: AnnualLeave) {
+    return canManageLeaves || (isHq && l.profile_id === profile?.id)
+  }
+
   function openCreate(date: string) {
     setEditing(null)
+    setEditingLeave(null)
     setViewOnly(null)
+    setMode('event')
     setForm({ ...emptyForm, start_date: date })
+    setLeaveForm({ ...emptyLeaveForm, profile_id: profile?.id ?? '', start_date: date })
     setModalOpen(true)
   }
 
@@ -201,7 +243,36 @@ export default function Schedule() {
       setModalOpen(true)
       return
     }
+    if (o.leave) {
+      const l = o.leave
+      setEditing(null)
+      if (!canEditLeave(l)) {
+        setEditingLeave(null)
+        setViewOnly({
+          title: o.title,
+          lines: [
+            `${l.start_date}${l.end_date ? ' ~ ' + l.end_date : ''} · ${fmtDays(countLeaveDays(l))}일`,
+            ...(l.memo ? [l.memo] : []),
+          ],
+        })
+        setModalOpen(true)
+        return
+      }
+      setViewOnly(null)
+      setMode('leave')
+      setEditingLeave(l)
+      setLeaveForm({
+        profile_id: l.profile_id,
+        start_date: l.start_date,
+        end_date: l.end_date ?? '',
+        leave_type: l.leave_type,
+        memo: l.memo ?? '',
+      })
+      setModalOpen(true)
+      return
+    }
     const e = o.event!
+    setEditingLeave(null)
     if (!canEdit(e)) {
       setEditing(null)
       setViewOnly({
@@ -217,6 +288,7 @@ export default function Schedule() {
       return
     }
     setViewOnly(null)
+    setMode('event')
     setEditing(e)
     setForm({
       title: e.title,
@@ -249,7 +321,38 @@ export default function Schedule() {
     setPeopleQuery('')
     setModalOpen(false)
     setEditing(null)
+    setEditingLeave(null)
     setViewOnly(null)
+  }
+
+  async function handleLeaveSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    const f = leaveForm
+    if (!f.profile_id) return alert('연차를 사용할 직원을 선택하세요.')
+    const end = f.leave_type === 'full' && f.end_date && f.end_date !== f.start_date ? f.end_date : null
+    if (end && end < f.start_date) return alert('종료일이 시작일보다 빠릅니다.')
+    const payload = { profile_id: f.profile_id, start_date: f.start_date, end_date: end, leave_type: f.leave_type, memo: f.memo.trim() }
+    if (countLeaveDays(payload) === 0) return alert('선택한 기간에 평일이 없습니다. (주말·공휴일은 연차에서 빠집니다)')
+    setSaving(true)
+    const { error } = editingLeave
+      ? await supabase
+          .from('annual_leaves')
+          .update({ ...payload, updated_at: new Date().toISOString() })
+          .eq('id', editingLeave.id)
+      : await supabase.from('annual_leaves').insert({ ...payload, created_by: profile!.id })
+    setSaving(false)
+    if (error) return alert('연차 ' + (editingLeave ? '수정' : '등록') + ' 실패: ' + error.message)
+    closeModal()
+    load()
+  }
+
+  async function removeLeave() {
+    if (!editingLeave) return
+    if (!confirm('이 연차를 삭제할까요? 임금명세서의 남은 연차수도 다시 늘어납니다.')) return
+    const { error } = await supabase.from('annual_leaves').delete().eq('id', editingLeave.id)
+    if (error) return alert('삭제 실패: ' + error.message)
+    closeModal()
+    load()
   }
 
   async function handleSubmit(ev: FormEvent) {
@@ -297,7 +400,7 @@ export default function Schedule() {
         <div>
           <h1 className="text-xl font-bold text-slate-800">일정 달력</h1>
           <p className="text-sm text-slate-500 mt-1">
-            날짜를 누르면 일정을 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 공개 범위(개인·프로인스컴퍼니·관리자·전체)에 따라 보이는 사람이 달라집니다.
+            날짜를 누르면 일정·연차를 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 공개 범위(개인·프로인스컴퍼니·관리자·전체)에 따라 보이는 사람이 달라집니다.
           </p>
         </div>
         <button
@@ -335,9 +438,10 @@ export default function Schedule() {
                 ['managers', '관리자'],
                 ['shared', '전체'],
                 ['edu', '교육일정'],
+                ['leave', '연차'],
               ] as const
             )
-              .filter(([k]) => k !== 'hq' || canUse.hq)
+              .filter(([k]) => (k !== 'hq' && k !== 'leave') || canUse.hq)
               .map(([k, label]) => (
               <label key={k} className="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" checked={show[k]} onChange={() => setShow((s) => ({ ...s, [k]: !s[k] }))} />
@@ -429,10 +533,16 @@ export default function Schedule() {
                   <span className="shrink-0 w-12 text-sm text-slate-500">{o.time}</span>
                   <span className="flex-1 min-w-0">
                     <span className="flex items-center gap-1.5 text-sm text-slate-800">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${o.edu ? 'bg-sky-500' : (COLORS[o.event!.color] ?? COLORS.slate).dot}`} />
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${o.edu ? 'bg-sky-500' : o.leave ? 'bg-teal-500' : (COLORS[o.event!.color] ?? COLORS.slate).dot}`} />
                       {o.title}
                       {o.event && o.event.visibility !== 'private' && <span className="text-[11px] text-slate-400">{VISIBILITY_LABEL[o.event.visibility]}</span>}
                       {o.event && o.event.repeat !== 'none' && <span className="text-[11px] text-slate-400">{REPEAT_LABEL[o.event.repeat]}</span>}
+                      {o.leave && (
+                        <span className="text-[11px] text-slate-400">
+                          {o.leave.end_date ? `~${Number(o.leave.end_date.slice(5, 7))}/${Number(o.leave.end_date.slice(8))} · ` : ''}
+                          {fmtDays(countLeaveDays(o.leave))}일
+                        </span>
+                      )}
                     </span>
                     {o.event?.memo && <span className="block text-xs text-slate-500 mt-0.5 whitespace-pre-line">{o.event.memo}</span>}
                   </span>
@@ -460,9 +570,115 @@ export default function Schedule() {
                   </button>
                 </div>
               </div>
+            ) : mode === 'leave' ? (
+              <form onSubmit={handleLeaveSubmit} className="space-y-3">
+                {!editingLeave ? (
+                  <ModeTabs mode={mode} onChange={setMode} />
+                ) : (
+                  <h3 className="font-semibold text-slate-800">연차 수정</h3>
+                )}
+                <label className="block text-xs text-slate-500 space-y-1">
+                  <span>직원</span>
+                  {canManageLeaves ? (
+                    <select
+                      required
+                      value={leaveForm.profile_id}
+                      onChange={(e) => setLeaveForm((f) => ({ ...f, profile_id: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    >
+                      <option value="">선택</option>
+                      {people
+                        .filter((p) => p.org_id === 'hq')
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                            {p.title ? ` (${p.title})` : ''}
+                          </option>
+                        ))}
+                    </select>
+                  ) : (
+                    <p className="text-sm text-slate-800 py-1.5">{peopleName.get(leaveForm.profile_id) ?? profile?.name}</p>
+                  )}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-xs text-slate-500 space-y-1">
+                    <span>구분</span>
+                    <select
+                      value={leaveForm.leave_type}
+                      onChange={(e) => setLeaveForm((f) => ({ ...f, leave_type: e.target.value as LeaveType }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    >
+                      <option value="full">연차 (종일)</option>
+                      <option value="am">오전반차 (0.5일)</option>
+                      <option value="pm">오후반차 (0.5일)</option>
+                    </select>
+                  </label>
+                  <label className="text-xs text-slate-500 space-y-1">
+                    <span>날짜</span>
+                    <input
+                      required
+                      type="date"
+                      value={leaveForm.start_date}
+                      onChange={(e) => setLeaveForm((f) => ({ ...f, start_date: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    />
+                  </label>
+                  {leaveForm.leave_type === 'full' && (
+                    <label className="text-xs text-slate-500 space-y-1">
+                      <span>종료일 (여러 날일 때)</span>
+                      <input
+                        type="date"
+                        min={leaveForm.start_date}
+                        value={leaveForm.end_date}
+                        onChange={(e) => setLeaveForm((f) => ({ ...f, end_date: e.target.value }))}
+                        className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                      />
+                    </label>
+                  )}
+                </div>
+                {leaveForm.start_date && (
+                  <p className="text-xs text-slate-500">
+                    사용 일수{' '}
+                    <span className="font-semibold text-slate-800">
+                      {fmtDays(
+                        countLeaveDays({
+                          start_date: leaveForm.start_date,
+                          end_date: leaveForm.leave_type === 'full' && leaveForm.end_date >= leaveForm.start_date ? leaveForm.end_date || null : null,
+                          leave_type: leaveForm.leave_type,
+                        }),
+                      )}
+                      일
+                    </span>{' '}
+                    (주말·공휴일 제외) · 임금명세서의 남은 연차수에서 차감됩니다.
+                  </p>
+                )}
+                <input
+                  placeholder="메모 (선택)"
+                  value={leaveForm.memo}
+                  onChange={(e) => setLeaveForm((f) => ({ ...f, memo: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+                />
+                <div className="flex items-center gap-2">
+                  <button type="submit" disabled={saving} className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50">
+                    {editingLeave ? '수정 저장' : '연차 등록'}
+                  </button>
+                  <button type="button" onClick={closeModal} className="text-sm text-slate-500 px-4 py-2">
+                    취소
+                  </button>
+                  {editingLeave && (
+                    <button type="button" onClick={removeLeave} className="ml-auto text-sm text-red-500 hover:underline px-2 py-2">
+                      삭제
+                    </button>
+                  )}
+                </div>
+              </form>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-3">
-                <h3 className="font-semibold text-slate-800">{editing ? '일정 수정' : '일정 등록'}</h3>
+                {!editing && isHq ? (
+                  <ModeTabs mode={mode} onChange={setMode} />
+                ) : (
+                  <h3 className="font-semibold text-slate-800">{editing ? '일정 수정' : '일정 등록'}</h3>
+                )}
                 <input
                   required
                   autoFocus
@@ -624,6 +840,29 @@ export default function Schedule() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+// 등록 모달 상단의 일정/연차 전환 탭
+function ModeTabs({ mode, onChange }: { mode: 'event' | 'leave'; onChange: (m: 'event' | 'leave') => void }) {
+  return (
+    <div className="flex gap-1 bg-slate-100 rounded-lg p-1 w-fit">
+      {(
+        [
+          ['event', '일정 등록'],
+          ['leave', '연차 등록'],
+        ] as const
+      ).map(([k, label]) => (
+        <button
+          key={k}
+          type="button"
+          onClick={() => onChange(k)}
+          className={`px-3 py-1 rounded-md text-sm font-semibold ${mode === k ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'}`}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   )
 }

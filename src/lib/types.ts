@@ -431,3 +431,20 @@ export interface ScheduleEvent {
 export const SCHEDULE_MANAGE_KEY = 'schedule'
 // '관리자(지정 인원만)' 일정을 등록할 수 있는 인원. hq_admin 은 항상 포함. 볼 사람은 일정마다 viewer_ids 로 지정.
 export const SCHEDULE_MANAGERS_KEY = 'schedule_managers'
+
+// 연차 사용 기록 (supabase/annual-leaves.sql). 일정 달력에서 직원별로 등록하고
+// 임금명세서의 남은 연차수에서 차감한다.
+// full: 종일(평일·공휴일 제외 일수만큼) / am·pm: 반차(0.5일)
+export type LeaveType = 'full' | 'am' | 'pm'
+
+export interface AnnualLeave {
+  id: string
+  profile_id: string
+  start_date: string
+  end_date: string | null
+  leave_type: LeaveType
+  memo: string
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
