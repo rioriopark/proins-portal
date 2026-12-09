@@ -1,0 +1,592 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../lib/auth'
+import { HOLIDAYS } from '../lib/holidays'
+import {
+  SCHEDULE_MANAGE_KEY,
+  type EducationEvent,
+  type ScheduleEvent,
+  type ScheduleRepeat,
+  type ScheduleVisibility,
+} from '../lib/types'
+
+// ── 날짜 유틸: 시간대 영향을 받지 않게 'YYYY-MM-DD' 문자열과 UTC Date 로만 다룬다 ──
+function toKey(d: Date) {
+  return d.toISOString().slice(0, 10)
+}
+function fromKey(key: string) {
+  return new Date(key + 'T00:00:00Z')
+}
+function addDays(key: string, n: number) {
+  const d = fromKey(key)
+  d.setUTCDate(d.getUTCDate() + n)
+  return toKey(d)
+}
+function diffDays(a: string, b: string) {
+  return Math.round((fromKey(b).getTime() - fromKey(a).getTime()) / 86400000)
+}
+function daysInMonth(year: number, month0: number) {
+  return new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate()
+}
+function ymd(year: number, month0: number, day: number) {
+  return toKey(new Date(Date.UTC(year, month0, Math.min(day, daysInMonth(year, month0)))))
+}
+function localToday() {
+  const n = new Date()
+  return ymd(n.getFullYear(), n.getMonth(), n.getDate())
+}
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
+
+// tailwind 가 클래스를 찾을 수 있게 전체 문자열로 적는다
+const COLORS: Record<string, { label: string; chip: string; dot: string }> = {
+  slate: { label: '기본', chip: 'bg-slate-100 text-slate-700', dot: 'bg-slate-500' },
+  blue: { label: '파랑', chip: 'bg-blue-100 text-blue-800', dot: 'bg-blue-500' },
+  green: { label: '초록', chip: 'bg-emerald-100 text-emerald-800', dot: 'bg-emerald-500' },
+  amber: { label: '노랑', chip: 'bg-amber-100 text-amber-800', dot: 'bg-amber-500' },
+  red: { label: '빨강', chip: 'bg-red-100 text-red-700', dot: 'bg-red-500' },
+  purple: { label: '보라', chip: 'bg-violet-100 text-violet-800', dot: 'bg-violet-500' },
+}
+const EDU_CHIP = 'bg-sky-50 text-sky-700 border border-sky-200'
+
+const REPEAT_LABEL: Record<ScheduleRepeat, string> = { none: '반복 없음', monthly: '매월', yearly: '매년' }
+
+// 달력 칸 하나에 그릴 항목
+interface Occurrence {
+  key: string // 렌더링 key
+  date: string
+  time: string
+  title: string
+  chip: string
+  event?: ScheduleEvent
+  edu?: EducationEvent
+  continued: boolean // 여러 날 일정의 둘째 날 이후
+}
+
+// 반복·여러 날 일정을 [from, to] 범위 안의 날짜별 항목으로 펼친다
+function expand(e: ScheduleEvent, from: string, to: string): { date: string; continued: boolean }[] {
+  const span = e.end_date ? Math.max(0, diffDays(e.start_date, e.end_date)) : 0
+  const starts: string[] = []
+  const until = e.repeat_until ?? '9999-12-31'
+  const s = fromKey(e.start_date)
+  const startDay = s.getUTCDate()
+  const fromD = fromKey(addDays(from, -span))
+  const toD = fromKey(to)
+
+  if (e.repeat === 'none') {
+    starts.push(e.start_date)
+  } else if (e.repeat === 'monthly') {
+    let y = fromD.getUTCFullYear()
+    let m = fromD.getUTCMonth()
+    while (y < toD.getUTCFullYear() || (y === toD.getUTCFullYear() && m <= toD.getUTCMonth())) {
+      starts.push(ymd(y, m, startDay))
+      m++
+      if (m > 11) {
+        m = 0
+        y++
+      }
+    }
+  } else {
+    for (let y = fromD.getUTCFullYear(); y <= toD.getUTCFullYear(); y++) {
+      starts.push(ymd(y, s.getUTCMonth(), startDay))
+    }
+  }
+
+  const out: { date: string; continued: boolean }[] = []
+  for (const st of starts) {
+    if (st < e.start_date || st > until) continue
+    for (let i = 0; i <= span; i++) {
+      const d = addDays(st, i)
+      if (d >= from && d <= to) out.push({ date: d, continued: i > 0 })
+    }
+  }
+  return out
+}
+
+const emptyForm = {
+  title: '',
+  memo: '',
+  start_date: '',
+  end_date: '',
+  event_time: '',
+  visibility: 'private' as ScheduleVisibility,
+  repeat: 'none' as ScheduleRepeat,
+  repeat_until: '',
+  color: 'slate',
+}
+
+export default function Schedule() {
+  const { profile, permissions } = useAuth()
+  const canShared = profile?.role === 'hq_admin' || permissions.has(SCHEDULE_MANAGE_KEY)
+  const today = localToday()
+
+  const [cursor, setCursor] = useState(() => ({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 }))
+  const [events, setEvents] = useState<ScheduleEvent[]>([])
+  const [eduEvents, setEduEvents] = useState<EducationEvent[]>([])
+  const [loading, setLoading] = useState(true)
+  const [show, setShow] = useState({ private: true, shared: true, edu: true })
+
+  // 모달: 새로 등록(editing=null) / 수정(editing=일정) / 보기 전용(viewOnly)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editing, setEditing] = useState<ScheduleEvent | null>(null)
+  const [viewOnly, setViewOnly] = useState<{ title: string; lines: string[] } | null>(null)
+  const [form, setForm] = useState(emptyForm)
+  const [saving, setSaving] = useState(false)
+
+  async function load() {
+    setLoading(true)
+    const [{ data: ev, error }, { data: edu }] = await Promise.all([
+      supabase.from('schedule_events').select('*').order('start_date'),
+      supabase.from('education_events').select('*').order('event_date'),
+    ])
+    if (error) console.error('일정 불러오기 실패:', error)
+    setEvents(ev ?? [])
+    setEduEvents(edu ?? [])
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  // 화면에 보이는 6주(또는 5주) 범위
+  const grid = useMemo(() => {
+    const first = ymd(cursor.y, cursor.m, 1)
+    const firstDow = fromKey(first).getUTCDay()
+    const gridStart = addDays(first, -firstDow)
+    const total = Math.ceil((firstDow + daysInMonth(cursor.y, cursor.m)) / 7) * 7
+    const days = Array.from({ length: total }, (_, i) => addDays(gridStart, i))
+    return { days, from: days[0], to: days[days.length - 1] }
+  }, [cursor])
+
+  const byDate = useMemo(() => {
+    const map = new Map<string, Occurrence[]>()
+    const push = (o: Occurrence) => {
+      const list = map.get(o.date) ?? []
+      list.push(o)
+      map.set(o.date, list)
+    }
+    for (const e of events) {
+      if (e.visibility === 'private' && !show.private) continue
+      if (e.visibility === 'shared' && !show.shared) continue
+      for (const { date, continued } of expand(e, grid.from, grid.to)) {
+        push({
+          key: `${e.id}-${date}`,
+          date,
+          time: continued ? '' : e.event_time,
+          title: e.title,
+          chip: (COLORS[e.color] ?? COLORS.slate).chip,
+          event: e,
+          continued,
+        })
+      }
+    }
+    if (show.edu) {
+      for (const e of eduEvents) {
+        if (e.event_date < grid.from || e.event_date > grid.to) continue
+        push({
+          key: `edu-${e.id}`,
+          date: e.event_date,
+          time: e.event_time,
+          title: `교육 · ${e.title}`,
+          chip: EDU_CHIP,
+          edu: e,
+          continued: false,
+        })
+      }
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => Number(a.continued) - Number(b.continued) || (a.time || '99').localeCompare(b.time || '99'))
+    }
+    return map
+  }, [events, eduEvents, grid, show])
+
+  const monthPrefix = ymd(cursor.y, cursor.m, 1).slice(0, 7)
+  const monthList = grid.days
+    .filter((d) => d.startsWith(monthPrefix))
+    .flatMap((d) => (byDate.get(d) ?? []).filter((o) => !o.continued))
+
+  function moveMonth(delta: number) {
+    setCursor(({ y, m }) => {
+      const n = m + delta
+      return { y: y + Math.floor(n / 12), m: ((n % 12) + 12) % 12 }
+    })
+  }
+
+  function canEdit(e: ScheduleEvent) {
+    if (!profile) return false
+    return e.visibility === 'shared' ? canShared : e.owner_id === profile.id
+  }
+
+  function openCreate(date: string) {
+    setEditing(null)
+    setViewOnly(null)
+    setForm({ ...emptyForm, start_date: date })
+    setModalOpen(true)
+  }
+
+  function openOccurrence(o: Occurrence) {
+    if (o.edu) {
+      setEditing(null)
+      setViewOnly({ title: o.edu.title, lines: [`교육일정 · ${o.edu.event_date}${o.edu.event_time ? ' ' + o.edu.event_time : ''}`, '교육일정 메뉴에서 관리합니다.'] })
+      setModalOpen(true)
+      return
+    }
+    const e = o.event!
+    if (!canEdit(e)) {
+      setEditing(null)
+      setViewOnly({
+        title: e.title,
+        lines: [
+          `${e.start_date}${e.end_date ? ' ~ ' + e.end_date : ''}${e.event_time ? ' ' + e.event_time : ''}`,
+          `${e.visibility === 'shared' ? '전체 일정' : '개인 일정'} · ${REPEAT_LABEL[e.repeat]}`,
+          ...(e.memo ? [e.memo] : []),
+        ],
+      })
+      setModalOpen(true)
+      return
+    }
+    setViewOnly(null)
+    setEditing(e)
+    setForm({
+      title: e.title,
+      memo: e.memo ?? '',
+      start_date: e.start_date,
+      end_date: e.end_date ?? '',
+      event_time: e.event_time ?? '',
+      visibility: e.visibility,
+      repeat: e.repeat,
+      repeat_until: e.repeat_until ?? '',
+      color: e.color in COLORS ? e.color : 'slate',
+    })
+    setModalOpen(true)
+  }
+
+  function closeModal() {
+    setModalOpen(false)
+    setEditing(null)
+    setViewOnly(null)
+  }
+
+  async function handleSubmit(ev: FormEvent) {
+    ev.preventDefault()
+    if (form.end_date && form.end_date < form.start_date) return alert('종료일이 시작일보다 빠릅니다.')
+    const payload = {
+      title: form.title.trim(),
+      memo: form.memo.trim(),
+      start_date: form.start_date,
+      end_date: form.end_date && form.end_date !== form.start_date ? form.end_date : null,
+      event_time: form.event_time,
+      visibility: canShared ? form.visibility : 'private',
+      repeat: form.repeat,
+      repeat_until: form.repeat !== 'none' && form.repeat_until ? form.repeat_until : null,
+      color: form.color,
+    }
+    setSaving(true)
+    const { error } = editing
+      ? await supabase
+          .from('schedule_events')
+          .update({ ...payload, updated_at: new Date().toISOString() })
+          .eq('id', editing.id)
+      : await supabase.from('schedule_events').insert({ ...payload, owner_id: profile!.id })
+    setSaving(false)
+    if (error) return alert((editing ? '수정' : '등록') + ' 실패: ' + error.message)
+    closeModal()
+    load()
+  }
+
+  async function remove() {
+    if (!editing) return
+    const msg = editing.repeat === 'none' ? '이 일정을 삭제할까요?' : '반복 일정 전체가 삭제됩니다. 삭제할까요?'
+    if (!confirm(msg)) return
+    const { error } = await supabase.from('schedule_events').delete().eq('id', editing.id)
+    if (error) return alert('삭제 실패: ' + error.message)
+    closeModal()
+    load()
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-800">일정 달력</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            날짜를 누르면 일정을 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 개인 일정은 본인에게만 보입니다.
+          </p>
+        </div>
+        <button
+          onClick={() => openCreate(today.startsWith(monthPrefix) ? today : ymd(cursor.y, cursor.m, 1))}
+          className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium"
+        >
+          + 일정 등록
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <button onClick={() => moveMonth(-1)} className="w-8 h-8 rounded-md border border-slate-300 bg-white hover:bg-slate-50" aria-label="이전 달">
+            ‹
+          </button>
+          <h2 className="text-lg font-bold text-slate-800 min-w-32 text-center">
+            {cursor.y}년 {cursor.m + 1}월
+          </h2>
+          <button onClick={() => moveMonth(1)} className="w-8 h-8 rounded-md border border-slate-300 bg-white hover:bg-slate-50" aria-label="다음 달">
+            ›
+          </button>
+          <button
+            onClick={() => setCursor({ y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 })}
+            className="ml-1 px-3 h-8 rounded-md border border-slate-300 bg-white text-sm hover:bg-slate-50"
+          >
+            오늘
+          </button>
+        </div>
+        <div className="flex items-center gap-4 text-sm text-slate-600">
+          {(
+            [
+              ['private', '내 일정'],
+              ['shared', '전체 일정'],
+              ['edu', '교육일정'],
+            ] as const
+          ).map(([k, label]) => (
+            <label key={k} className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={show[k]} onChange={() => setShow((s) => ({ ...s, [k]: !s[k] }))} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl shadow overflow-hidden">
+        <div className="grid grid-cols-7 bg-slate-100 text-xs font-semibold text-slate-600">
+          {WEEKDAYS.map((w, i) => (
+            <div key={w} className={`px-2 py-2 ${i === 0 ? 'text-red-500' : i === 6 ? 'text-blue-500' : ''}`}>
+              {w}
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7">
+          {grid.days.map((d, i) => {
+            const inMonth = d.startsWith(monthPrefix)
+            const dow = i % 7
+            const holiday = HOLIDAYS[d]
+            const items = byDate.get(d) ?? []
+            const red = dow === 0 || !!holiday
+            return (
+              <div
+                key={d}
+                onClick={() => openCreate(d)}
+                className={`min-h-28 border-t border-l border-slate-100 p-1.5 cursor-pointer hover:bg-slate-50 ${dow === 0 ? 'border-l-0' : ''} ${inMonth ? '' : 'bg-slate-50/60'}`}
+              >
+                <div className="flex items-baseline gap-1.5 mb-1">
+                  <span
+                    className={`text-sm font-semibold w-6 h-6 inline-flex items-center justify-center rounded-full ${
+                      d === today ? 'bg-slate-800 text-white' : red ? 'text-red-500' : dow === 6 ? 'text-blue-500' : 'text-slate-700'
+                    } ${inMonth ? '' : 'opacity-40'}`}
+                  >
+                    {Number(d.slice(8))}
+                  </span>
+                  {holiday && <span className={`text-[11px] text-red-500 truncate ${inMonth ? '' : 'opacity-40'}`}>{holiday}</span>}
+                </div>
+                <div className={`space-y-0.5 ${inMonth ? '' : 'opacity-50'}`}>
+                  {items.slice(0, 4).map((o) => (
+                    <button
+                      key={o.key}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        openOccurrence(o)
+                      }}
+                      title={o.title}
+                      className={`w-full text-left text-[11px] leading-tight rounded px-1.5 py-0.5 truncate ${o.chip}`}
+                    >
+                      {o.continued && '↳ '}
+                      {o.time && <span className="font-semibold mr-1">{o.time}</span>}
+                      {o.event?.visibility === 'shared' && !o.continued && <span className="mr-0.5">📌</span>}
+                      {o.title}
+                    </button>
+                  ))}
+                  {items.length > 4 && <p className="text-[11px] text-slate-400 px-1">+{items.length - 4}개 더</p>}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      {loading && <p className="text-center text-slate-400 text-sm">불러오는 중…</p>}
+
+      <div className="bg-white rounded-xl shadow p-5">
+        <p className="text-sm font-semibold text-slate-800 mb-3">{cursor.m + 1}월 일정 목록</p>
+        {monthList.length === 0 ? (
+          <p className="text-sm text-slate-400 py-4 text-center">이번 달 일정이 없습니다.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {monthList.map((o) => (
+              <li key={o.key}>
+                <button type="button" onClick={() => openOccurrence(o)} className="w-full flex items-start gap-3 py-2 text-left hover:bg-slate-50">
+                  <span className={`shrink-0 w-20 text-sm whitespace-nowrap ${HOLIDAYS[o.date] || fromKey(o.date).getUTCDay() === 0 ? 'text-red-500' : 'text-slate-500'}`}>
+                    {Number(o.date.slice(5, 7))}/{Number(o.date.slice(8))} ({WEEKDAYS[fromKey(o.date).getUTCDay()]})
+                  </span>
+                  <span className="shrink-0 w-12 text-sm text-slate-500">{o.time}</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="flex items-center gap-1.5 text-sm text-slate-800">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${o.edu ? 'bg-sky-500' : (COLORS[o.event!.color] ?? COLORS.slate).dot}`} />
+                      {o.title}
+                      {o.event?.visibility === 'shared' && <span className="text-[11px] text-slate-400">전체</span>}
+                      {o.event && o.event.repeat !== 'none' && <span className="text-[11px] text-slate-400">{REPEAT_LABEL[o.event.repeat]}</span>}
+                    </span>
+                    {o.event?.memo && <span className="block text-xs text-slate-500 mt-0.5 whitespace-pre-line">{o.event.memo}</span>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={closeModal}>
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg p-5" onClick={(e) => e.stopPropagation()}>
+            {viewOnly ? (
+              <div className="space-y-3">
+                <h3 className="font-semibold text-slate-800">{viewOnly.title}</h3>
+                {viewOnly.lines.map((l, i) => (
+                  <p key={i} className="text-sm text-slate-600 whitespace-pre-line">
+                    {l}
+                  </p>
+                ))}
+                <div className="flex justify-end">
+                  <button onClick={closeModal} className="text-sm text-slate-500 px-4 py-2">
+                    닫기
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-3">
+                <h3 className="font-semibold text-slate-800">{editing ? '일정 수정' : '일정 등록'}</h3>
+                <input
+                  required
+                  autoFocus
+                  placeholder="제목 (예: 거래처 미팅)"
+                  value={form.title}
+                  onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="text-xs text-slate-500 space-y-1">
+                    <span>날짜</span>
+                    <input
+                      required
+                      type="date"
+                      value={form.start_date}
+                      onChange={(e) => setForm((f) => ({ ...f, start_date: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-500 space-y-1">
+                    <span>종료일 (여러 날일 때)</span>
+                    <input
+                      type="date"
+                      min={form.start_date}
+                      value={form.end_date}
+                      onChange={(e) => setForm((f) => ({ ...f, end_date: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    />
+                  </label>
+                  <label className="text-xs text-slate-500 space-y-1">
+                    <span>시간 (비우면 종일)</span>
+                    <input
+                      type="time"
+                      value={form.event_time}
+                      onChange={(e) => setForm((f) => ({ ...f, event_time: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs text-slate-500 space-y-1">
+                    <span>반복</span>
+                    <select
+                      value={form.repeat}
+                      onChange={(e) => setForm((f) => ({ ...f, repeat: e.target.value as ScheduleRepeat }))}
+                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                    >
+                      <option value="none">반복 없음</option>
+                      <option value="monthly">매월 {form.start_date ? Number(form.start_date.slice(8)) + '일' : ''}</option>
+                      <option value="yearly">
+                        매년 {form.start_date ? `${Number(form.start_date.slice(5, 7))}월 ${Number(form.start_date.slice(8))}일` : ''}
+                      </option>
+                    </select>
+                  </label>
+                  {form.repeat !== 'none' && (
+                    <label className="text-xs text-slate-500 space-y-1">
+                      <span>반복 종료일 (비우면 계속)</span>
+                      <input
+                        type="date"
+                        min={form.start_date}
+                        value={form.repeat_until}
+                        onChange={(e) => setForm((f) => ({ ...f, repeat_until: e.target.value }))}
+                        className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex items-center gap-3 text-sm text-slate-700">
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="radio"
+                        checked={form.visibility === 'private'}
+                        onChange={() => setForm((f) => ({ ...f, visibility: 'private' }))}
+                      />
+                      개인 (나만 보기)
+                    </label>
+                    <label className={`flex items-center gap-1.5 ${canShared ? '' : 'opacity-40'}`} title={canShared ? '' : '전체 일정은 본사관리자 또는 권한을 받은 사람만 등록할 수 있습니다.'}>
+                      <input
+                        type="radio"
+                        disabled={!canShared}
+                        checked={form.visibility === 'shared'}
+                        onChange={() => setForm((f) => ({ ...f, visibility: 'shared' }))}
+                      />
+                      전체 (모든 직원)
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {Object.entries(COLORS).map(([k, c]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        title={c.label}
+                        onClick={() => setForm((f) => ({ ...f, color: k }))}
+                        className={`w-5 h-5 rounded-full ${c.dot} ${form.color === k ? 'ring-2 ring-offset-1 ring-slate-800' : ''}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <textarea
+                  placeholder="메모"
+                  rows={3}
+                  value={form.memo}
+                  onChange={(e) => setForm((f) => ({ ...f, memo: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+                />
+                <div className="flex items-center gap-2">
+                  <button type="submit" disabled={saving} className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50">
+                    {editing ? '수정 저장' : '등록'}
+                  </button>
+                  <button type="button" onClick={closeModal} className="text-sm text-slate-500 px-4 py-2">
+                    취소
+                  </button>
+                  {editing && (
+                    <button type="button" onClick={remove} className="ml-auto text-sm text-red-500 hover:underline px-2 py-2">
+                      삭제
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

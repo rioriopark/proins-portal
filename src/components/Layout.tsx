@@ -52,6 +52,7 @@ const NAV: NavEntry[] = [
     key: 'info',
     label: '업무지원',
     items: [
+      { to: '/schedule', label: '일정 달력' },
       { to: '/contacts', label: '업무 연락처' },
       { to: '/notices', label: '공지사항' },
       { to: '/education', label: '교육일정' },
