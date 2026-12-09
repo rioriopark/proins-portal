@@ -4,7 +4,8 @@ import { supabase, fetchAllRows } from '../lib/supabase'
 import { buildShareMap, expandShares, fetchContractShares, type ShareMap } from '../lib/contractShares'
 import { useAuth } from '../lib/auth'
 import NoticeAttachments from '../components/NoticeAttachments'
-import type { Banner, Contract, ContractType, EducationEvent, Incentive, Insurer, Organization, Profile } from '../lib/types'
+import type { Banner, BoardPost, Contract, ContractType, EducationEvent, Incentive, Insurer, Organization, Profile, ScheduleEvent } from '../lib/types'
+import { WEEKDAYS, daysInMonth, expand, fromKey, ymd } from '../lib/scheduleCalendar'
 import { topLevelOrgId } from '../lib/agentSort'
 import { effectiveContractType } from '../lib/contractType'
 import dbLogo from '../assets/insurer-logos/db.png'
@@ -376,7 +377,8 @@ export default function Dashboard() {
   const [insurers, setInsurers] = useState<Insurer[]>([])
   const [showAllNotices, setShowAllNotices] = useState(false)
   const [openNoticeId, setOpenNoticeId] = useState<string | null>(null)
-  const [showAllEdu, setShowAllEdu] = useState(false)
+  const [boardPosts, setBoardPosts] = useState<BoardPost[]>([])
+  const [scheduleEvents, setScheduleEvents] = useState<ScheduleEvent[]>([])
   // 예비계약(확정 전)은 누적보험료 등 다른 집계에서는 제외하지만, 이번 달 신규보험료·갱신보험료와
   // TOP5 실적에는 "계약관리 > 예비계약 확인"에 올라온 당월 등록분(대기중·확정매칭 모두)을 그대로 포함시킨다.
   const [prelimNewRows, setPrelimNewRows] = useState<
@@ -422,6 +424,17 @@ export default function Dashboard() {
       .select('*')
       .order('event_date')
       .then(({ data }) => setEduEvents(data ?? []))
+    supabase
+      .from('board_posts')
+      .select('id, title, author_name, created_at')
+      .order('created_at', { ascending: false })
+      .limit(3)
+      .then(({ data }) => setBoardPosts((data ?? []) as BoardPost[]))
+    // 일정 달력: 조회 권한(RLS)에 따라 본인에게 보이는 일정만 온다. 테이블이 아직 없으면 빈 목록.
+    supabase
+      .from('schedule_events')
+      .select('*')
+      .then(({ data }) => setScheduleEvents(data ?? []))
     supabase
       .from('insurers')
       .select('*')
@@ -852,7 +865,25 @@ export default function Dashboard() {
     return [...byAgent.values()].sort((a, b) => b.premium - a.premium).slice(0, 5)
   }, [sharedContracts, thisMonth, prelimNewRows])
 
-  const displayedEdu = showAllEdu ? eduEvents : eduEvents.filter((e) => e.event_date >= today).slice(0, 3)
+  // 메인화면 '이달 일정': 일정 달력(반복·여러 날 펼침) + 교육일정을 이번 달 날짜순으로
+  const monthSchedule = useMemo(() => {
+    const y = Number(thisYear)
+    const m0 = Number(thisMonthNum) - 1
+    const from = ymd(y, m0, 1)
+    const to = ymd(y, m0, daysInMonth(y, m0))
+    const items: { key: string; date: string; time: string; title: string; edu: boolean }[] = []
+    for (const e of scheduleEvents) {
+      for (const o of expand(e, from, to)) {
+        if (!o.continued) items.push({ key: `${e.id}-${o.date}`, date: o.date, time: e.event_time, title: e.title, edu: false })
+      }
+    }
+    for (const e of eduEvents) {
+      if (e.event_date >= from && e.event_date <= to) {
+        items.push({ key: `edu-${e.id}`, date: e.event_date, time: e.event_time, title: e.title, edu: true })
+      }
+    }
+    return items.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99'))
+  }, [scheduleEvents, eduEvents, thisYear, thisMonthNum])
 
   return (
     <div className="space-y-4">
@@ -933,36 +964,56 @@ export default function Dashboard() {
           )}
         </div>
 
+        <div className="flex flex-col gap-3">
         <div className="bg-white rounded-xl shadow p-4">
           <div className="flex items-center justify-between mb-2">
-            <p className="text-sm font-semibold">교육 일정</p>
-            {eduEvents.length > 3 && (
-              <button onClick={() => setShowAllEdu((v) => !v)} className="text-xs text-slate-400 hover:underline">
-                {showAllEdu ? '접기' : '더보기 ›'}
-              </button>
-            )}
+            <p className="text-sm font-semibold">게시판</p>
+            <Link to="/board" className="text-xs text-slate-400 hover:underline">
+              업무지원 &gt; 게시판 바로가기 ›
+            </Link>
           </div>
-          {displayedEdu.length === 0 ? (
-            <p className="text-sm text-slate-400 py-6 text-center">예정된 교육 일정이 없습니다.</p>
+          {boardPosts.length === 0 ? (
+            <p className="text-sm text-slate-400 py-6 text-center">등록된 게시글이 없습니다.</p>
           ) : (
             <ul className="divide-y divide-slate-50">
-              {displayedEdu.map((e) => (
-                <li key={e.id} className="flex items-center gap-3 py-2.5">
-                  <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-600">교육</span>
-                  <span className="flex-1 text-sm text-slate-700 truncate">{e.title}</span>
-                  <span className="shrink-0 flex items-center gap-1 text-xs text-slate-400">
-                    {e.event_date.slice(5, 10).replace('-', '.')}
-                    {e.event_time && (
-                      <>
-                        <IconClock />
-                        {e.event_time}
-                      </>
-                    )}
-                  </span>
+              {boardPosts.map((p) => (
+                <li key={p.id}>
+                  <Link to="/board" className="flex items-center gap-3 py-2.5 hover:bg-slate-50">
+                    <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-600">게시판</span>
+                    <span className="flex-1 text-sm text-slate-700 truncate">{p.title}</span>
+                    <span className="shrink-0 text-xs text-slate-400">
+                      {p.author_name} · {p.created_at.slice(5, 10).replace('-', '.')}
+                    </span>
+                  </Link>
                 </li>
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="bg-white rounded-xl shadow p-4 flex-1">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-sm font-semibold">시상안</p>
+            <Link to="/incentives" className="text-xs text-slate-400 hover:underline">
+              업무지원 &gt; 시상안 바로가기 ›
+            </Link>
+          </div>
+          {recentIncentives.length === 0 ? (
+            <p className="text-sm text-slate-400 py-6 text-center">등록된 시상안이 없습니다.</p>
+          ) : (
+            <ul className="divide-y divide-slate-50">
+              {recentIncentives.map((i) => (
+                <li key={i.id} className="flex items-center gap-3 py-2.5">
+                  <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-600">
+                    {i.company}
+                  </span>
+                  <span className="flex-1 text-sm text-slate-700 truncate">{i.title}</span>
+                  <span className="shrink-0 text-xs text-slate-400">{i.month}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
         </div>
 
         <div className="flex flex-col gap-3">
@@ -983,22 +1034,28 @@ export default function Dashboard() {
 
         <div className="bg-white rounded-xl shadow p-4 flex-1">
           <div className="flex items-center justify-between mb-2">
-            <p className="text-sm font-semibold">시상안</p>
-            <Link to="/incentives" className="text-xs text-slate-400 hover:underline">
-              업무지원 &gt; 시상안 바로가기 ›
+            <p className="text-sm font-semibold">{Number(thisMonthNum)}월 일정</p>
+            <Link to="/schedule" className="text-xs text-slate-400 hover:underline">
+              달력에서 보기 ›
             </Link>
           </div>
-          {recentIncentives.length === 0 ? (
-            <p className="text-sm text-slate-400 py-6 text-center">등록된 시상안이 없습니다.</p>
+          {monthSchedule.length === 0 ? (
+            <p className="text-sm text-slate-400 py-6 text-center">이번 달 일정이 없습니다.</p>
           ) : (
-            <ul className="divide-y divide-slate-50">
-              {recentIncentives.map((i) => (
-                <li key={i.id} className="flex items-center gap-3 py-2.5">
-                  <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-50 text-rose-600">
-                    {i.company}
+            <ul className="divide-y divide-slate-50 max-h-64 overflow-y-auto">
+              {monthSchedule.map((o) => (
+                <li key={o.key} className={`flex items-center gap-3 py-2 ${o.date < today ? 'opacity-50' : ''}`}>
+                  <span className={`shrink-0 w-16 text-xs ${o.date === today ? 'font-bold text-slate-800' : 'text-slate-500'}`}>
+                    {Number(o.date.slice(5, 7))}/{Number(o.date.slice(8))} ({WEEKDAYS[fromKey(o.date).getUTCDay()]})
                   </span>
-                  <span className="flex-1 text-sm text-slate-700 truncate">{i.title}</span>
-                  <span className="shrink-0 text-xs text-slate-400">{i.month}</span>
+                  {o.edu && <span className="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-600">교육</span>}
+                  <span className="flex-1 text-sm text-slate-700 truncate">{o.title}</span>
+                  {o.time && (
+                    <span className="shrink-0 flex items-center gap-1 text-xs text-slate-400">
+                      <IconClock />
+                      {o.time}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
