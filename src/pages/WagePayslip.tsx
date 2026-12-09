@@ -315,7 +315,7 @@ export default function WagePayslip() {
               <p className="font-medium">{leave ? `${leave.entitlement}일` : '-'}</p>
               {leave && (
                 <p className="text-[11px] text-slate-400">
-                  {leave.period.start} ~ {leave.period.end}
+                  {leave.basis} · {leave.period.start} ~ {leave.period.end}
                 </p>
               )}
             </div>
