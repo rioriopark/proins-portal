@@ -965,7 +965,23 @@ export default function Dashboard() {
           )}
         </div>
 
-        <div className="bg-white rounded-xl shadow p-4">
+        <div className="flex flex-col gap-3">
+        {/* 일정 달력 바로가기 (업무지원 > 일정 달력) */}
+        <Link
+          to="/schedule"
+          className="bg-white rounded-xl shadow px-4 py-3 flex items-center gap-3 hover:bg-slate-50 transition-colors"
+        >
+          <span className="text-2xl leading-none" aria-hidden>
+            🗓️
+          </span>
+          <span className="flex-1">
+            <span className="block text-sm font-semibold text-slate-800">일정 달력</span>
+            <span className="block text-xs text-slate-400">내 일정·회사 일정 보기 및 등록</span>
+          </span>
+          <span className="text-slate-400">›</span>
+        </Link>
+
+        <div className="bg-white rounded-xl shadow p-4 flex-1">
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm font-semibold">시상안</p>
             <Link to="/incentives" className="text-xs text-slate-400 hover:underline">
@@ -987,6 +1003,7 @@ export default function Dashboard() {
               ))}
             </ul>
           )}
+        </div>
         </div>
       </div>
 
