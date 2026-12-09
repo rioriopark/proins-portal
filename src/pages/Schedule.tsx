@@ -130,6 +130,7 @@ const emptyForm = {
   repeat: 'none' as ScheduleRepeat,
   repeat_until: '',
   color: 'slate',
+  viewer_ids: [] as string[],
 }
 
 export default function Schedule() {
@@ -156,13 +157,19 @@ export default function Schedule() {
   const [viewOnly, setViewOnly] = useState<{ title: string; lines: string[] } | null>(null)
   const [form, setForm] = useState(emptyForm)
   const [saving, setSaving] = useState(false)
+  // '관리자(지정 인원만)' 일정의 볼 사람 선택용 직원 목록
+  const [people, setPeople] = useState<{ id: string; name: string; title: string; org_id: string }[]>([])
+  const [peopleQuery, setPeopleQuery] = useState('')
+  const peopleName = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people])
 
   async function load() {
     setLoading(true)
-    const [{ data: ev, error }, { data: edu }] = await Promise.all([
+    const [{ data: ev, error }, { data: edu }, { data: ppl }] = await Promise.all([
       supabase.from('schedule_events').select('*').order('start_date'),
       supabase.from('education_events').select('*').order('event_date'),
+      supabase.from('profiles').select('id, name, title, org_id').order('name'),
     ])
+    setPeople(ppl ?? [])
     if (error) console.error('일정 불러오기 실패:', error)
     setEvents(ev ?? [])
     setEduEvents(edu ?? [])
@@ -238,10 +245,11 @@ export default function Schedule() {
 
   function canEdit(e: ScheduleEvent) {
     if (!profile) return false
-    // DB 정책(can_edit_schedule)과 같은 기준: 전체는 권한자, 개인은 본인, 본사·관리자는 본인 또는 본사관리자
+    // DB 정책(can_edit_schedule)과 같은 기준: 전체는 권한자, 개인·관리자(지정 인원)는 등록자 본인, 프로인스컴퍼니는 등록자 또는 본사관리자
     if (e.visibility === 'shared') return canUse.shared
     if (e.visibility === 'private') return e.owner_id === profile.id
-    return canUse[e.visibility] && (e.owner_id === profile.id || isHqAdmin)
+    if (e.visibility === 'managers') return canUse.managers && e.owner_id === profile.id
+    return canUse.hq && (e.owner_id === profile.id || isHqAdmin)
   }
 
   function openCreate(date: string) {
@@ -266,6 +274,7 @@ export default function Schedule() {
         lines: [
           `${e.start_date}${e.end_date ? ' ~ ' + e.end_date : ''}${e.event_time ? ' ' + e.event_time : ''}`,
           `공개 범위: ${VISIBILITY_LABEL[e.visibility] ?? e.visibility} · ${REPEAT_LABEL[e.repeat]}`,
+          ...(e.visibility === 'managers' ? [`볼 수 있는 사람: ${viewerNames(e)}`] : []),
           ...(e.memo ? [e.memo] : []),
         ],
       })
@@ -284,11 +293,25 @@ export default function Schedule() {
       repeat: e.repeat,
       repeat_until: e.repeat_until ?? '',
       color: e.color in COLORS ? e.color : 'slate',
+      viewer_ids: e.viewer_ids ?? [],
     })
     setModalOpen(true)
   }
 
+  function viewerNames(e: ScheduleEvent) {
+    const ids = [e.owner_id, ...(e.viewer_ids ?? []).filter((id) => id !== e.owner_id)]
+    return ids.map((id) => peopleName.get(id) ?? '(조회 불가)').join(', ')
+  }
+
+  function toggleViewer(id: string) {
+    setForm((f) => ({
+      ...f,
+      viewer_ids: f.viewer_ids.includes(id) ? f.viewer_ids.filter((v) => v !== id) : [...f.viewer_ids, id],
+    }))
+  }
+
   function closeModal() {
+    setPeopleQuery('')
     setModalOpen(false)
     setEditing(null)
     setViewOnly(null)
@@ -297,6 +320,7 @@ export default function Schedule() {
   async function handleSubmit(ev: FormEvent) {
     ev.preventDefault()
     if (form.end_date && form.end_date < form.start_date) return alert('종료일이 시작일보다 빠릅니다.')
+    if (form.visibility === 'managers' && form.viewer_ids.length === 0) return alert('이 일정을 볼 사람을 한 명 이상 선택하세요.')
     const payload = {
       title: form.title.trim(),
       memo: form.memo.trim(),
@@ -307,6 +331,7 @@ export default function Schedule() {
       repeat: form.repeat,
       repeat_until: form.repeat !== 'none' && form.repeat_until ? form.repeat_until : null,
       color: form.color,
+      viewer_ids: form.visibility === 'managers' ? form.viewer_ids : [],
     }
     setSaving(true)
     const { error } = editing
@@ -377,7 +402,7 @@ export default function Schedule() {
                 ['edu', '교육일정'],
               ] as const
             )
-              .filter(([k]) => k === 'edu' || k === 'private' || k === 'shared' || canUse[k])
+              .filter(([k]) => k !== 'hq' || canUse.hq)
               .map(([k, label]) => (
               <label key={k} className="flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" checked={show[k]} onChange={() => setShow((s) => ({ ...s, [k]: !s[k] }))} />
@@ -597,6 +622,48 @@ export default function Schedule() {
                     ))}
                   </div>
                 </div>
+                {form.visibility === 'managers' && (
+                  <div className="border border-slate-200 rounded-md p-2 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs text-slate-500">
+                        볼 사람 선택 <span className="font-semibold text-slate-700">{form.viewer_ids.length}명</span> (등록자는 항상 볼 수 있음)
+                      </p>
+                      <input
+                        placeholder="이름 검색"
+                        value={peopleQuery}
+                        onChange={(e) => setPeopleQuery(e.target.value)}
+                        className="border border-slate-300 rounded px-2 py-1 text-xs w-32"
+                      />
+                    </div>
+                    {form.viewer_ids.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {form.viewer_ids.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => toggleViewer(id)}
+                            className="text-[11px] bg-violet-100 text-violet-800 rounded-full px-2 py-0.5 hover:bg-violet-200"
+                          >
+                            {peopleName.get(id) ?? '(조회 불가)'} ✕
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="max-h-40 overflow-y-auto grid grid-cols-2 gap-x-3">
+                      {people
+                        .filter((p) => p.id !== profile?.id && (!peopleQuery || p.name.includes(peopleQuery.trim())))
+                        .map((p) => (
+                          <label key={p.id} className="flex items-center gap-1.5 text-sm text-slate-700 py-0.5 cursor-pointer">
+                            <input type="checkbox" checked={form.viewer_ids.includes(p.id)} onChange={() => toggleViewer(p.id)} />
+                            <span className="truncate">
+                              {p.name}
+                              {p.title && <span className="text-xs text-slate-400 ml-1">{p.title}</span>}
+                            </span>
+                          </label>
+                        ))}
+                    </div>
+                  </div>
+                )}
                 <textarea
                   placeholder="메모"
                   rows={3}
