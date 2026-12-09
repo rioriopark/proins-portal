@@ -26,6 +26,7 @@ type NavEntry = ({ standalone: true } & NavItem) | ({ standalone: false } & NavG
 // 클릭이 늘어나기만 해서(업무지원 > 공지사항 > 시상안) 업무지원 아래 평평하게 둔다.
 const NAV: NavEntry[] = [
   { standalone: true, to: '/', label: '메인화면', end: true },
+  { standalone: true, to: '/schedule', label: '일정 달력' },
   {
     standalone: false,
     key: 'contracts',
@@ -52,7 +53,6 @@ const NAV: NavEntry[] = [
     key: 'info',
     label: '업무지원',
     items: [
-      { to: '/schedule', label: '일정 달력' },
       { to: '/contacts', label: '업무 연락처' },
       { to: '/notices', label: '공지사항' },
       { to: '/education', label: '교육일정' },
