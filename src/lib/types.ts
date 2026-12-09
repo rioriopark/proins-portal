@@ -117,6 +117,7 @@ export const MENU_OPTIONS: { key: string; label: string }[] = [
   { key: 'work_contacts', label: '업무 연락처' },
   { key: 'wage_statement', label: '임금명세서' },
   { key: ORG_MANAGE_KEY, label: '조직관리' },
+  { key: 'schedule', label: '일정 달력(전체 일정)' },
 ]
 
 // 위촉직 설계사는 회사 정책상 수수료명세서의 "일반성과" 시상 항목을 기본적으로 보지 못한다
@@ -402,3 +403,26 @@ export interface RepresentativeProduct {
   sort_order: number
   effective_month: string
 }
+
+// 일정 달력 (supabase/schedule-events.sql)
+export type ScheduleVisibility = 'private' | 'shared'
+export type ScheduleRepeat = 'none' | 'monthly' | 'yearly'
+
+export interface ScheduleEvent {
+  id: string
+  owner_id: string
+  visibility: ScheduleVisibility
+  title: string
+  memo: string
+  start_date: string
+  end_date: string | null
+  event_time: string
+  repeat: ScheduleRepeat
+  repeat_until: string | null
+  color: string
+  created_at: string
+  updated_at: string
+}
+
+// 전체 일정(모든 직원에게 보이는 일정) 등록·수정 권한. hq_admin 은 항상 가능.
+export const SCHEDULE_MANAGE_KEY = 'schedule'

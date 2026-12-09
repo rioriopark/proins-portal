@@ -16,6 +16,7 @@ import Incentives from './pages/Incentives'
 import Board from './pages/Board'
 import Notices from './pages/Notices'
 import EducationSchedule from './pages/EducationSchedule'
+import Schedule from './pages/Schedule'
 import Contacts from './pages/Contacts'
 import Orgs from './pages/Orgs'
 import MySpace from './pages/MySpace'
@@ -67,6 +68,7 @@ export default function App() {
         <Route path="board" element={<Board />} />
         <Route path="notices" element={<Notices />} />
         <Route path="education" element={<EducationSchedule />} />
+        <Route path="schedule" element={<Schedule />} />
         <Route path="contacts" element={<Contacts />} />
         <Route path="orgs" element={<Orgs />} />
         <Route path="my-space" element={<MySpace />} />
