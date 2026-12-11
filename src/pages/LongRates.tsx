@@ -162,7 +162,7 @@ export default function LongRates() {
             : <CommissionReference />}
           <details className="group">
             <summary className="cursor-pointer text-sm font-semibold text-slate-700 select-none">
-              보험사별 상품별 상세 수정률 (삼성화재·메리츠화재)
+              보험사별 상품별 상세 수정률 (삼성화재·메리츠화재·현대해상·KB손보)
             </summary>
             <div className="mt-3">
               <ModificationRates />
