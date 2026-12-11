@@ -791,6 +791,9 @@ function CompanyCodeTable({
         </p>
       )}
       {insurers.length === 0 && <p className="text-xs text-slate-400 mb-2">등록된 정보가 없습니다.</p>}
+      {/* 휴대폰에서는 칸이 너무 좁아지므로 표를 옆으로 밀어서 보게 한다 (PC는 그대로) */}
+      <div className="overflow-x-auto md:overflow-visible">
+      <div className={showRepColumns ? 'min-w-[56rem] md:min-w-0' : ''}>
       {insurers.length > 0 && (
         <div className="flex items-center gap-2 mb-1 px-0.5">
           {showRepColumns && <span className="w-4" />}
@@ -923,6 +926,8 @@ function CompanyCodeTable({
             </div>
           )
         })}
+      </div>
+      </div>
       </div>
       {showRepColumns && (
         <button type="button" onClick={onAddInsurer} className="mt-2 text-xs text-slate-500 hover:underline">

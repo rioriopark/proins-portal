@@ -486,7 +486,7 @@ export default function Orgs() {
     const blockedParents = canManageOrg ? descendantIds(org.id) : new Set<string>()
     return (
       <div key={org.id} style={{ marginLeft: depth * 20 }} className="mb-1">
-        <div className="flex items-center gap-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2 py-1.5">
           <button onClick={() => toggleOrg(org.id)} className="text-slate-400 w-4 text-left">
             {open ? '▾' : '▸'}
           </button>

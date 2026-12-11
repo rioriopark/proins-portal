@@ -192,7 +192,7 @@ export default function Board() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-800">게시판</h1>
           <p className="text-sm text-slate-500 mt-1">업무 매뉴얼, 노하우 등 업무 내용을 자유롭게 공유하는 게시판입니다.</p>

@@ -320,7 +320,7 @@ export default function Contacts() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-800">업무 연락처</h1>
           <p className="text-sm text-slate-500 mt-1">내부 직원과 보험사 담당자 연락처입니다.</p>
@@ -417,8 +417,72 @@ export default function Contacts() {
       {loading && <p className="text-center text-slate-400 py-6">불러오는 중…</p>}
       {!loading && filtered.length === 0 && <p className="text-center text-slate-400 py-6">연락처가 없습니다.</p>}
 
+      {/* 휴대폰: 표 대신 카드 목록. 번호를 누르면 바로 전화가 걸린다 */}
       {!loading && filtered.length > 0 && (
-        <div className="bg-white rounded-xl shadow overflow-x-auto">
+        <div className="md:hidden space-y-2">
+          {filtered.map((c) => (
+            <div key={c.id} className="bg-white rounded-xl shadow">
+              <div className="px-4 py-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800">
+                      {c.name}
+                      {c.title && <span className="ml-1.5 text-xs font-normal text-slate-500">{c.title}</span>}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {[c.company, c.business].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  {canManage && (
+                    <div className="shrink-0 flex gap-3 text-xs pt-0.5">
+                      <button onClick={() => startEdit(c)} className="text-slate-500">
+                        수정
+                      </button>
+                      <button onClick={() => remove(c.id)} className="text-red-500">
+                        삭제
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[
+                    { label: '휴대폰', value: c.phone },
+                    { label: '전화', value: c.office_phone },
+                  ]
+                    .filter((t) => t.value)
+                    .map((t) => (
+                      <a
+                        key={t.label}
+                        href={`tel:${t.value.replace(/[^0-9+]/g, '')}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 active:bg-slate-200 px-3 py-2 text-sm text-slate-800"
+                      >
+                        <span className="text-[11px] text-slate-500">{t.label}</span>
+                        {formatPhone(t.value)}
+                      </a>
+                    ))}
+                </div>
+                {(c.fax || c.email || c.note) && (
+                  <div className="mt-2 space-y-0.5 text-xs text-slate-500 break-all">
+                    {c.fax && <p>팩스 {formatPhone(c.fax)}</p>}
+                    {c.email && (
+                      <p>
+                        <a href={`mailto:${c.email}`} className="underline">
+                          {c.email}
+                        </a>
+                      </p>
+                    )}
+                    {c.note && <p className="whitespace-pre-wrap">{c.note}</p>}
+                  </div>
+                )}
+              </div>
+              {showForm && editingId === c.id && <div className="border-t border-slate-100">{renderContactForm()}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!loading && filtered.length > 0 && (
+        <div className="hidden md:block bg-white rounded-xl shadow overflow-x-auto">
           <table className="w-full text-sm table-fixed">
             <thead className="bg-slate-100 text-xs text-slate-600">
               <tr>

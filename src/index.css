@@ -6,3 +6,34 @@ body {
   color: #0f172a;
   font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', -apple-system, BlinkMacSystemFont, sans-serif;
 }
+
+/* 휴대폰(768px 미만) 전용 보정 — PC 화면에는 영향 없음 */
+@media (max-width: 767px) {
+  /* iOS 사파리는 글자 16px 미만 입력칸을 누르면 화면을 확대해 버리므로 입력칸만 16px로 */
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  /* 팝업(모달)은 화면 높이 안에서 스크롤 */
+  .fixed.inset-0 > div {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  /* 한 줄에 입력칸이 여러 개 있는 곳에서 입력칸 기본 너비 때문에 화면이 옆으로 밀리지 않게 */
+  main .flex > input,
+  main .flex > select {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 767px) {
+  /* 제목 옆 "저장" 같은 버튼이 세로로 접히지 않게 */
+  main .justify-between > button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}

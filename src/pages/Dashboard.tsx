@@ -893,8 +893,11 @@ export default function Dashboard() {
   }, [scheduleEvents, eduEvents, thisYear, thisMonthNum])
 
   return (
-    <div className="space-y-4">
-      <PortalLinksBar />
+    <div className="flex flex-col gap-4">
+      {/* 휴대폰에서는 보험사 바로가기가 화면을 1~2장 차지하므로 맨 아래로 내린다 (PC는 그대로 맨 위) */}
+      <div className="order-last md:order-none">
+        <PortalLinksBar />
+      </div>
 
       <div className="flex flex-col md:flex-row md:items-center gap-3 md:gap-6">
         <div className="flex items-center gap-4">
