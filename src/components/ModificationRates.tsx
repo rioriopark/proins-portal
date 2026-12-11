@@ -15,6 +15,9 @@ interface ProductGroup {
   segments: { name: string; byTerm: Map<string, number> }[]
 }
 
+// 납기 열이 이보다 많으면 표 대신 구분별 목록으로 보여준다
+const WIDE_TERMS = 6
+
 export default function ModificationRates() {
   const [rows, setRows] = useState<ModificationRate[]>([])
   const [loading, setLoading] = useState(true)
@@ -122,28 +125,47 @@ export default function ModificationRates() {
               </p>
               <span className="text-xs text-slate-400">{g.line}</span>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-slate-500 text-xs border-b border-slate-100">
-                  <tr>
-                    <th className="text-left px-4 py-2 whitespace-nowrap">구분</th>
-                    {g.terms.map((t) => <th key={t} className="text-right px-3 py-2 whitespace-nowrap">{t}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {g.segments.map((s) => (
-                    <tr key={s.name} className="border-t border-slate-50">
-                      <td className="px-4 py-1.5 whitespace-nowrap text-slate-700">{s.name}</td>
-                      {g.terms.map((t) => (
-                        <td key={t} className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">
-                          {display(s.byTerm.get(t))}
-                        </td>
+            {g.terms.length > WIDE_TERMS ? (
+              // 납기가 많은 상품(메리츠 등)은 표가 너무 넓어져서, 구분마다 '납기 수정률'을 나열한다
+              <div className="divide-y divide-slate-50">
+                {g.segments.map((s) => (
+                  <div key={s.name} className="px-4 py-2 space-y-1">
+                    <p className="text-xs text-slate-600 line-clamp-2" title={s.name}>{s.name}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {g.terms.filter((t) => s.byTerm.has(t)).map((t) => (
+                        <span key={t} className="text-xs bg-slate-50 border border-slate-100 rounded px-1.5 py-0.5 whitespace-nowrap">
+                          <span className="text-slate-500">{t}</span>{' '}
+                          <b className="tabular-nums text-slate-800">{display(s.byTerm.get(t))}</b>
+                        </span>
                       ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="text-slate-500 text-xs border-b border-slate-100">
+                    <tr>
+                      <th className="text-left px-4 py-2 whitespace-nowrap">구분</th>
+                      {g.terms.map((t) => <th key={t} className="text-right px-3 py-2 whitespace-nowrap">{t}</th>)}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {g.segments.map((s) => (
+                      <tr key={s.name} className="border-t border-slate-50">
+                        <td className="px-4 py-1.5 text-slate-700 min-w-[8rem] max-w-[16rem]" title={s.name}><span className="line-clamp-2">{s.name}</span></td>
+                        {g.terms.map((t) => (
+                          <td key={t} className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">
+                            {display(s.byTerm.get(t))}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {g.note && <p className="px-4 py-2 text-xs text-slate-500 border-t border-slate-50">* {g.note}</p>}
           </div>
         ))}
