@@ -12,6 +12,14 @@ function won(n: number): string {
   return Math.round(n).toLocaleString('ko-KR')
 }
 
+// 보험사마다 기준월이 다를 수 있어, 가장 많은 기준월을 앞에 두고 나머지는 보험사 이름과 함께 적는다
+function monthLabel(latestMonth: Map<string, string>): string {
+  const byMonth = new Map<string, string[]>()
+  for (const [insurer, m] of latestMonth) byMonth.set(m, [...(byMonth.get(m) ?? []), insurer])
+  const sorted = [...byMonth.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+  return sorted.map(([m, ins], i) => (i === 0 ? `${m} 기준` : `${ins.join('·')} ${m} 기준`)).join(', ')
+}
+
 // fixedRatio 를 주면(FC) 직급 선택 없이 그 비율로만 계산하고 직급 목록은 불러오지 않는다
 export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedRatio?: number; fixedLabel?: string }) {
   const [products, setProducts] = useState<RepresentativeProduct[]>([])
@@ -54,7 +62,7 @@ export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedR
     return {
       latestProducts: products.filter((p) => latestMonth.get(p.insurer) === p.effective_month),
       baseByInsurer: latestBase,
-      month: [...latestMonth.values()].sort().at(-1) ?? '',
+      month: monthLabel(latestMonth),
     }
   }, [products, baseRates])
 
@@ -77,7 +85,7 @@ export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedR
       <p className="text-sm text-slate-500">
         보험사·종목별 대표상품의 평균 수정률과 영수P 대비 지급률입니다. 지급률 = 수정률 × 보험사 기준 지급률 × {fixedRatio != null ? '본인 장기 지급률' : '직급 지급비율'}.
         대표상품 평균 기준의 참고용 예시이며, 실제 가입설계에 따라 수정률은 달라질 수 있습니다.
-        연금·저축보험의 유지보수 수수료는 포함하지 않았습니다.{month && <> ({month} 기준)</>}
+        연금·저축보험의 유지보수 수수료는 포함하지 않았습니다.{month && <> ({month})</>}
       </p>
 
       <div className="flex flex-wrap items-center gap-3">
