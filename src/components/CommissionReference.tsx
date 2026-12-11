@@ -74,6 +74,12 @@ export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedR
       c.rows.push(p)
       map.set(p.category, c)
     }
+    // 종목 기준 납기는 가장 많은 상품의 납기로 보여주고, 다른 납기인 상품은 상품명 옆에 따로 적는다
+    for (const c of map.values()) {
+      const count = new Map<string, number>()
+      for (const r of c.rows) count.set(r.basis, (count.get(r.basis) ?? 0) + 1)
+      c.basis = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? c.basis
+    }
     return [...map.values()]
   }, [latestProducts])
 
@@ -168,7 +174,12 @@ export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedR
                     return (
                       <tr key={p.insurer} className="border-t border-slate-50">
                         <td className="px-3 py-1.5 whitespace-nowrap text-slate-500">{p.insurer}</td>
-                        <td className="px-3 py-1.5 whitespace-nowrap text-slate-800">{p.product}</td>
+                        <td className="px-3 py-1.5 whitespace-nowrap text-slate-800">
+                          {p.product}
+                          {p.basis && p.basis !== c.basis && (
+                            <span className="ml-1 text-xs text-amber-700">({p.basis.replace('기준', '')})</span>
+                          )}
+                        </td>
                         <td className="px-3 py-1.5 text-right tabular-nums">{pct(p.mod_rate)}</td>
                         <td className="px-3 py-1.5 text-right tabular-nums">{pct(first)}</td>
                         <td className="px-3 py-1.5 text-right tabular-nums">{pct(renewal)}</td>
