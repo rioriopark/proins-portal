@@ -148,7 +148,7 @@ export default function Notices() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-800">공지사항</h1>
           <p className="text-sm text-slate-500 mt-1">본사에서 등록한 공지사항입니다.</p>

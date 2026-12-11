@@ -139,7 +139,7 @@ export default function Collections() {
               </button>
 
               {open && (
-                <table className="w-full text-sm">
+                <div className="overflow-x-auto"><table className="w-full text-sm">
                   <thead className="text-slate-500 text-xs border-b border-slate-100">
                     <tr>
                       <th className="text-left px-4 py-2">수금상태</th>
@@ -166,7 +166,7 @@ export default function Collections() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               )}
             </div>
           )

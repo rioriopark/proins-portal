@@ -1512,7 +1512,7 @@ export default function Contracts() {
               </div>
               {lookupError && <p className="text-sm text-rose-600">{lookupError}</p>}
               {lookupResults.length > 0 && !selectedOriginal && (
-                <table className="w-full text-xs border border-slate-100 rounded-md overflow-hidden">
+                <div className="overflow-x-auto"><table className="w-full text-xs border border-slate-100 rounded-md overflow-hidden">
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="text-left px-3 py-1.5">담당자</th>
@@ -1550,12 +1550,12 @@ export default function Contracts() {
                         </tr>
                       ))}
                   </tbody>
-                </table>
+                </table></div>
               )}
               {lookupResults.some((c) => c.type === '변경') && (
                 <div className="space-y-1.5">
                   <p className="text-xs font-semibold text-slate-500">기존 변경 이력 (잘못 입력했다면 여기서 수정·삭제)</p>
-                  <table className="w-full text-xs border border-slate-100 rounded-md overflow-hidden">
+                  <div className="overflow-x-auto"><table className="w-full text-xs border border-slate-100 rounded-md overflow-hidden">
                     <thead className="bg-slate-50 text-slate-500">
                       <tr>
                         <th className="text-left px-3 py-1.5">변경사유</th>
@@ -1700,7 +1700,7 @@ export default function Contracts() {
                           )
                         })}
                     </tbody>
-                  </table>
+                  </table></div>
                 </div>
               )}
               {selectedOriginal && (
@@ -2007,7 +2007,7 @@ export default function Contracts() {
                         <span className="text-xs text-slate-400">({orgRowCount}건)</span>
                       </button>
                       {groupOpen && (
-                        <table className="w-full text-sm">
+                        <div className="overflow-x-auto"><table className="w-full text-sm">
                           <thead className="text-slate-500 text-xs border-b border-slate-100">
                             <tr>
                               <th className="text-left px-4 py-2">보험사</th>
@@ -2216,7 +2216,7 @@ export default function Contracts() {
                               )
                             })}
                           </tbody>
-                        </table>
+                        </table></div>
                       )}
                     </div>
                   )
@@ -2284,18 +2284,18 @@ export default function Contracts() {
           const totalCount = g.companies.reduce((s, cg) => s + cg.rows.length, 0)
           return (
             <div key={g.key} className="bg-white rounded-xl shadow overflow-hidden">
-              <div className="flex items-stretch bg-slate-100 hover:bg-slate-200">
+              <div className="flex flex-col md:flex-row md:items-stretch bg-slate-100 hover:bg-slate-200">
                 <button
                   onClick={() => toggleAgent(g.key)}
-                  className="flex-1 flex items-center justify-between px-4 py-2.5 text-left"
+                  className="flex-1 flex flex-col items-start gap-0.5 md:flex-row md:items-center md:justify-between px-4 py-2.5 text-left"
                 >
-                  <p className="font-semibold text-sm text-slate-700 flex items-center gap-1.5">
+                  <p className="font-semibold text-sm text-slate-700 flex flex-wrap items-center gap-1.5">
                     <span className="inline-block w-3 text-slate-400">{agentOpen ? '▾' : '▸'}</span>
                     {g.name}
                     {g.pending && <span className="text-amber-600 font-normal"> (미가입)</span>}
                     <span className="text-xs text-slate-400 font-normal">({g.companies.length}개 보험사)</span>
                   </p>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 pl-[18px] md:pl-0">
                     {totalCount}건 · 보험료 {g.premium.toLocaleString('ko-KR')}원 · 수수료(지급률 적용){' '}
                     {Math.round(g.commission).toLocaleString('ko-KR')}원
                   </p>
@@ -2303,7 +2303,7 @@ export default function Contracts() {
                 {canReassign && g.key !== 'unknown' && (
                   <button
                     onClick={() => openBulkReassign(g.key, g.name)}
-                    className="shrink-0 px-3 my-1.5 mr-2 text-xs text-blue-600 border border-blue-200 bg-white rounded-md hover:bg-blue-50"
+                    className="shrink-0 self-start ml-[34px] mb-2 py-1 md:self-auto md:ml-0 md:mb-1.5 md:mt-1.5 md:mr-2 md:py-0 px-3 text-xs text-blue-600 border border-blue-200 bg-white rounded-md hover:bg-blue-50"
                   >
                     담당자 일괄변경
                   </button>
@@ -2317,10 +2317,12 @@ export default function Contracts() {
                       <th colSpan={4} className="p-0 font-normal">
                         <div className="flex items-center justify-between px-4 py-2">
                           <span>보험사/상품</span>
-                          <span className="flex gap-6">
-                            <span className="w-12 text-right">건수</span>
-                            <span className="w-24 text-right">보험료</span>
-                            <span className="w-28 text-right">수수료(지급률 적용)</span>
+                          <span className="flex gap-3 md:gap-6">
+                            <span className="w-8 md:w-12 text-right">건수</span>
+                            <span className="w-20 md:w-24 text-right">보험료</span>
+                            <span className="w-20 md:w-28 text-right">
+                              수수료<span className="hidden md:inline">(지급률 적용)</span>
+                            </span>
                           </span>
                         </div>
                       </th>
@@ -2342,10 +2344,10 @@ export default function Contracts() {
                                   <span className="inline-block w-3 text-slate-400">{companyOpen ? '▾' : '▸'}</span>
                                   {cg.company || '(보험사 미입력)'}
                                 </span>
-                                <span className="flex gap-6 text-slate-600">
-                                  <span className="w-12 text-right">{cg.rows.length}</span>
-                                  <span className="w-24 text-right">{cg.premium.toLocaleString('ko-KR')}</span>
-                                  <span className="w-28 text-right">{Math.round(cg.commission).toLocaleString('ko-KR')}</span>
+                                <span className="flex shrink-0 gap-3 md:gap-6 text-slate-600">
+                                  <span className="w-8 md:w-12 text-right">{cg.rows.length}</span>
+                                  <span className="w-20 md:w-24 text-right">{cg.premium.toLocaleString('ko-KR')}</span>
+                                  <span className="w-20 md:w-28 text-right">{Math.round(cg.commission).toLocaleString('ko-KR')}</span>
                                 </span>
                               </button>
                             </td>
@@ -2353,7 +2355,7 @@ export default function Contracts() {
                           {companyOpen && (
                             <tr>
                               <td colSpan={4} className="px-4 pb-3">
-                                <table className="w-full text-xs border border-slate-100 rounded-md overflow-hidden">
+                                <div className="overflow-x-auto"><table className="w-full text-xs border border-slate-100 rounded-md overflow-hidden">
                                   <thead className="bg-slate-50 text-slate-500">
                                     <tr>
                                       <th className="text-left px-3 py-1.5">계약번호</th>
@@ -2725,7 +2727,7 @@ export default function Contracts() {
                                       {canReassign && <td />}
                                     </tr>
                                   </tbody>
-                                </table>
+                                </table></div>
                               </td>
                             </tr>
                           )}
