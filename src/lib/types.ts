@@ -379,6 +379,18 @@ export interface ModificationRate {
   effective_month: string
 }
 
+// 보험사별 수정률표 원본 파일 (supabase/modification-rate-files.sql, storage 'rate-files' 버킷)
+export interface ModificationRateFile {
+  id: string
+  insurer: string
+  effective_month: string
+  name: string
+  path: string
+  size: number
+  uploaded_by: string | null
+  created_at: string
+}
+
 // 손보사 대표상품 수정률표 (supabase/commission-reference.sql — 값은 대외비라 별도 SQL로 적재)
 export interface InsurerBaseRate {
   insurer: string

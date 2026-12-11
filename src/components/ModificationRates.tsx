@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, fetchAllRows } from '../lib/supabase'
 import type { ModificationRate } from '../lib/types'
+import RateSourceFiles from './RateSourceFiles'
 
 // 한 카드 = 상품 하나. 세부구분(행) × 납기(열) 표로 보여준다
 interface ProductGroup {
@@ -110,6 +111,8 @@ export default function ModificationRates() {
           원 → 수정P
         </label>
       </div>
+
+      {activeInsurer && <RateSourceFiles insurer={activeInsurer} insurers={insurers} />}
 
       {loading && <p className="text-center text-slate-400 py-6">불러오는 중…</p>}
       {!loading && groups.length === 0 && (
