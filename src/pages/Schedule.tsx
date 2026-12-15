@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { HOLIDAYS } from '../lib/holidays'
 import { WEEKDAYS, addDays, daysInMonth, expand, fromKey, localToday, ymd, loadHiddenItems, saveHiddenItems } from '../lib/scheduleCalendar'
-import { LEAVE_TYPE_LABEL, countLeaveDays, fmtDays, leaveDays } from '../lib/annualLeave'
+import { LEAVE_TYPE_LABEL, countLeaveDays, fmtDays, leaveDays, leaveSummary, type LeaveSummary } from '../lib/annualLeave'
 import {
   SCHEDULE_MANAGE_KEY,
   type AnnualLeave,
@@ -107,6 +107,10 @@ export default function Schedule() {
   const [eduEvents, setEduEvents] = useState<EducationEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [leaves, setLeaves] = useState<AnnualLeave[]>([])
+  // 남은 연차 계산용 입사일 (직원 id → 가장 최근 임금명세서의 입사일)
+  const [hireDates, setHireDates] = useState<Map<string, string> | null>(null)
+  // 본사 직원 전체의 입사일을 받았는지 (supabase/hq-hire-dates.sql 실행 전에는 본인 것만 조회될 수 있다)
+  const [allHireDates, setAllHireDates] = useState(false)
   // 하단 일정 목록 접기 상태 — 브라우저에 기억해 다음 방문에도 유지
   // 하단 목록에서 개별로 숨긴 일정 (반복 일정은 전체 회차가 함께 숨겨짐). 달력 칸에는 그대로 보이고, 메인화면 '이달 일정'에서도 숨겨진다.
   const [hiddenItems, setHiddenItems] = useState<Set<string>>(loadHiddenItems)
@@ -144,17 +148,40 @@ export default function Schedule() {
   const [peopleQuery, setPeopleQuery] = useState('')
   const peopleName = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people])
 
+  async function loadHireDates() {
+    const rpc = await supabase.rpc('hq_hire_dates')
+    if (!rpc.error) return { data: rpc.data, error: null, all: true }
+    // DB 함수가 아직 없으면 임금명세서에서 권한상 조회되는 것만 가져온다
+    console.error('본사 입사일 함수 호출 실패:', rpc.error)
+    const { data, error } = await supabase
+      .from('wage_statements')
+      .select('profile_id, hire_date')
+      .not('hire_date', 'is', null)
+      .order('month', { ascending: false })
+    return { data, error, all: false }
+  }
+
   async function load() {
     setLoading(true)
-    const [{ data: ev, error }, { data: edu }, { data: ppl }, { data: lv, error: lvError }] = await Promise.all([
+    const [{ data: ev, error }, { data: edu }, { data: ppl }, { data: lv, error: lvError }, hireResult] = await Promise.all([
       supabase.from('schedule_events').select('*').order('start_date'),
       supabase.from('education_events').select('*').order('event_date'),
       supabase.from('profiles').select('id, name, title, org_id').order('name'),
       isHq ? supabase.from('annual_leaves').select('*').order('start_date') : Promise.resolve({ data: [], error: null }),
+      isHq ? loadHireDates() : Promise.resolve({ data: [], error: null, all: false }),
     ])
     setPeople(ppl ?? [])
     if (lvError) console.error('연차 불러오기 실패:', lvError)
     setLeaves((lv as AnnualLeave[] | null) ?? [])
+    const { data: hires, error: hireError, all } = hireResult
+    setAllHireDates(all)
+    if (hireError) console.error('입사일 불러오기 실패:', hireError)
+    const hireMap = new Map<string, string>()
+    for (const h of (hires ?? []) as { profile_id: string; hire_date: string }[]) {
+      if (!hireMap.has(h.profile_id)) hireMap.set(h.profile_id, h.hire_date)
+    }
+    // 사용 기록이나 입사일을 못 불러오면 틀린 숫자가 나오므로 표시하지 않는다
+    setHireDates(lvError || hireError ? null : hireMap)
     if (error) console.error('일정 불러오기 실패:', error)
     setEvents(ev ?? [])
     setEduEvents(edu ?? [])
@@ -233,6 +260,25 @@ export default function Schedule() {
     .flatMap((d) => (byDate.get(d) ?? []).filter((o) => !o.continued))
   const hiddenInMonth = monthList.filter((o) => hiddenItems.has(itemId(o))).length
   const visibleMonthList = showHiddenItems ? monthList : monthList.filter((o) => !hiddenItems.has(itemId(o)))
+
+  // 본사 직원별 남은 연차 — 임금명세서와 같은 기준(보고 있는 달의 말일)으로 계산한다.
+  // 본사 직원이면 누구나 전체를 본다. 입사일을 본인 것만 받은 경우에는 본인만 보여준다.
+  const canSeeAllLeaves = allHireDates || canHq('wage_statement')
+  const leaveBalances = useMemo(() => {
+    if (!isHq || !hireDates) return []
+    const monthEnd = ymd(cursor.y, cursor.m, daysInMonth(cursor.y, cursor.m))
+    return people
+      .filter((p) => p.org_id === 'hq' && (canSeeAllLeaves || p.id === profile?.id))
+      .map((p) => {
+        const hire = hireDates.get(p.id)
+        return {
+          id: p.id,
+          name: p.name,
+          summary: hire && hire <= monthEnd ? leaveSummary(hire, monthEnd, leaves.filter((l) => l.profile_id === p.id)) : null,
+          note: hire ? '입사 전' : '임금명세서에 입사일이 없어 계산할 수 없습니다',
+        }
+      })
+  }, [isHq, hireDates, people, leaves, cursor, canSeeAllLeaves, profile?.id])
 
   function moveMonth(delta: number) {
     setCursor(({ y, m }) => {
@@ -478,7 +524,8 @@ export default function Schedule() {
             ))}
           </div>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap items-stretch gap-3">
+          {leaveBalances.length > 0 && <LeaveBalances month0={cursor.m} rows={leaveBalances} />}
           {[-1, 1].map((d) => {
             const n = cursor.m + d
             const y = cursor.y + Math.floor(n / 12)
@@ -915,6 +962,31 @@ function ModeTabs({ mode, onChange }: { mode: 'event' | 'leave'; onChange: (m: '
           {label}
         </button>
       ))}
+    </div>
+  )
+}
+
+// 미니 달력 왼쪽의 본사 직원별 남은 연차
+function LeaveBalances({ month0, rows }: { month0: number; rows: { id: string; name: string; summary: LeaveSummary | null; note: string }[] }) {
+  return (
+    <div className="bg-white rounded-lg shadow-sm border border-slate-200 px-2.5 py-2">
+      <p className="text-xs font-bold text-slate-700 mb-1">
+        남은 연차 <span className="font-normal text-slate-400">{month0 + 1}월 말 기준</span>
+      </p>
+      <div className="grid grid-flow-col grid-rows-6 gap-x-4 text-[11px] leading-4">
+        {rows.map(({ id, name, summary: s, note }) => (
+          <div
+            key={id}
+            className="flex justify-between gap-2 whitespace-nowrap"
+            title={s ? `${name}: 연차 ${s.entitlement}일 중 ${fmtDays(s.used)}일 사용${s.planned > 0 ? ` · 이후 예정 ${fmtDays(s.planned)}일` : ''}` : `${name}: ${note}`}
+          >
+            <span className="text-slate-600">{name}</span>
+            <span className={`font-semibold tabular-nums ${!s ? 'text-slate-300' : s.remaining < 0 ? 'text-red-600' : 'text-teal-700'}`}>
+              {s ? `${fmtDays(s.remaining)}일` : '-'}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
