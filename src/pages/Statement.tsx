@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { fetchAllRowsOrThrow, supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { GENERAL_PERFORMANCE_VIEW_KEY, ORG_COMMISSION_KEY, type Contract, type ContractCategory, type ContractType, type Profile } from '../lib/types'
 import { EDITABLE_TYPES, effectiveContractType, shownContractType } from '../lib/contractType'
@@ -153,6 +153,10 @@ export default function Statement() {
   const [agents, setAgents] = useState<Profile[]>([])
   // 비례공동 분배가 걸린 계약은 이 담당자 몫(비율)만큼으로 나눈 값이 들어 있다(original에 원본).
   const [contracts, setContracts] = useState<SharedContract[]>([])
+  // 누구의 계약을 끝까지 불러왔는지. 불러오는 중이거나 실패했을 때 일부 계약만으로 자동계산되지 않게 한다.
+  const [contractsOf, setContractsOf] = useState<string | null>(null)
+  const [contractsError, setContractsError] = useState('')
+  const contractsRequest = useRef(0)
   const [target, setTarget] = useState<Profile | null>(profile)
   const [stmt, setStmt] = useState<StmtFields>(ZERO_STMT)
   // statements.org_performance 컬럼(supabase/org-commission.sql)이 있는지. SQL 실행 전에도 다른 담당자의 저장은 되게 한다.
@@ -223,20 +227,46 @@ export default function Statement() {
   // 다시 불러올 때도 이 함수를 그대로 쓴다.
   async function reloadContracts() {
     if (!agentId) return
-    // 비례공동 분배(contract_shares)가 걸린 계약은 원 모집자 명의라도 이 담당자 몫이 있으면 같이
-    // 가져와, 담당자별 비율로 나눈 뒤 이 담당자 몫만 남긴다(원 모집자도 자기 비율만큼만 잡힌다).
-    const shareRows = await fetchContractShares()
-    const sharePolicyNos = [
-      ...new Set(shareRows.filter((r) => r.agent_ids?.includes(agentId)).map((r) => r.policy_no.trim())),
-    ]
-    const [{ data: own }, shared] = await Promise.all([
-      supabase.from('contracts').select('*').eq('agent_id', agentId),
-      sharePolicyNos.length > 0
-        ? supabase.from('contracts').select('*').in('policy_no', sharePolicyNos).neq('agent_id', agentId)
-        : Promise.resolve({ data: [] as Contract[] }),
-    ])
-    const all = [...(own ?? []), ...((shared.data as Contract[] | null) ?? [])]
-    setContracts(expandShares(all, buildShareMap(shareRows)).filter((c) => c.agent_id === agentId))
+    // 담당자를 바꾼 뒤 늦게 도착한 이전 담당자의 결과는 버린다.
+    const request = ++contractsRequest.current
+    setContractsError('')
+    if (contractsOf !== agentId) {
+      setContracts([])
+      setContractsOf(null)
+    }
+    try {
+      // 비례공동 분배(contract_shares)가 걸린 계약은 원 모집자 명의라도 이 담당자 몫이 있으면 같이
+      // 가져와, 담당자별 비율로 나눈 뒤 이 담당자 몫만 남긴다(원 모집자도 자기 비율만큼만 잡힌다).
+      const shareRows = await fetchContractShares()
+      const sharePolicyNos = [
+        ...new Set(shareRows.filter((r) => r.agent_ids?.includes(agentId)).map((r) => r.policy_no.trim())),
+      ]
+      // 한 요청은 최대 1000행이라, 계약이 많은 담당자도 빠지지 않게 끝까지 나눠 가져온다.
+      const [own, shared] = await Promise.all([
+        fetchAllRowsOrThrow<Contract>((from, to) =>
+          supabase.from('contracts').select('*').eq('agent_id', agentId).order('id').range(from, to),
+        ),
+        sharePolicyNos.length > 0
+          ? fetchAllRowsOrThrow<Contract>((from, to) =>
+              supabase
+                .from('contracts')
+                .select('*')
+                .in('policy_no', sharePolicyNos)
+                .neq('agent_id', agentId)
+                .order('id')
+                .range(from, to),
+            )
+          : Promise.resolve([] as Contract[]),
+      ])
+      if (request !== contractsRequest.current) return
+      setContracts(expandShares([...own, ...shared], buildShareMap(shareRows)).filter((c) => c.agent_id === agentId))
+      setContractsOf(agentId)
+    } catch (e) {
+      if (request !== contractsRequest.current) return
+      setContracts([])
+      setContractsOf(null)
+      setContractsError((e as Error).message)
+    }
   }
 
   useEffect(() => {
@@ -485,6 +515,7 @@ export default function Statement() {
     if (!target) return null
     // 지급 대상 여부와 하부조직 계약을 다 불러오기 전에는 관리수수료가 빠진 채 계산되지 않도록 막는다.
     if (!grantsLoaded || (isOrgHead && !orgRows)) return null
+    if (contractsOf !== target.id) return null
     let recruitFirst = 0
     let recruitInstallment = 0
     let maintainAmt = 0
@@ -584,6 +615,7 @@ export default function Statement() {
   }, [
     scopedContracts,
     settlementContracts,
+    contractsOf,
     target,
     grantsLoaded,
     isOrgHead,
@@ -1075,6 +1107,11 @@ export default function Statement() {
             )}
           </div>
 
+          {contractsError && (
+            <p className="text-sm text-rose-600">
+              계약을 불러오지 못해 실적과 계약 내역을 표시할 수 없습니다. 새로고침 후 다시 시도해주세요. ({contractsError})
+            </p>
+          )}
           {(orgError || grantsError) && (
             <p className="text-sm text-rose-600">
               하부조직 수수료 정보를 불러오지 못해 자동계산을 할 수 없습니다. 새로고침 후 다시 시도해주세요. ({orgError || grantsError})
