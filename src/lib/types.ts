@@ -60,6 +60,8 @@ export interface Contract {
   month: string
   category: ContractCategory
   type: ContractType
+  // 화면에서 직접 고친 구분. 비어 있으면 type(보험사 파일 원본 값)을 쓴다. 컬럼이 없는 DB에서는 undefined.
+  type_override?: ContractType | null
   company: string
   policy_no: string | null
   product_name: string

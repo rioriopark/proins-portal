@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { GENERAL_PERFORMANCE_VIEW_KEY, ORG_COMMISSION_KEY, type Contract, type ContractCategory, type ContractType, type Profile } from '../lib/types'
-import { effectiveContractType } from '../lib/contractType'
+import { EDITABLE_TYPES, effectiveContractType, shownContractType } from '../lib/contractType'
 import { buildShareMap, expandShares, fetchContractShares, type SharedContract } from '../lib/contractShares'
 import { loadOrgCommission, type OrgCommissionRow } from '../lib/orgCommission'
 
@@ -266,6 +266,7 @@ export default function Statement() {
     product_name: '',
     customer_name: '',
     category: '일반' as ContractCategory,
+    type_override: '' as ContractType | '',
     receipt_date: '',
     premium: 0,
     commission: 0,
@@ -281,6 +282,7 @@ export default function Statement() {
       product_name: c.product_name ?? '',
       customer_name: c.customer_name,
       category: c.category,
+      type_override: c.type_override ?? '',
       receipt_date: c.receipt_date ?? '',
       premium: c.premium,
       commission: c.commission,
@@ -292,7 +294,19 @@ export default function Statement() {
     setEditingContractId(null)
   }
 
-  async function saveContractEdit(contractId: string) {
+  // 구분을 고르지 않았을 때 쓰이는 값 안내: 파일에 구분이 있으면 그 값, 없으면 자동 판단 결과.
+  function defaultTypeLabel(row: SharedContract) {
+    const c = row.original ?? row
+    if (c.type?.trim()) return `원본 (${c.type})`
+    const { category, commission, receipt_date } = contractEditForm
+    const guessed = effectiveContractType({ type: c.type, month: c.month, category, commission, receipt_date })
+    return guessed ? `자동 (${guessed})` : '자동'
+  }
+
+  async function saveContractEdit(row: SharedContract) {
+    const contractId = row.id
+    const nextType = contractEditForm.type_override || null
+    const typeChanged = nextType !== (row.type_override ?? null)
     const { error } = await supabase
       .from('contracts')
       .update({
@@ -300,6 +314,9 @@ export default function Statement() {
         product_name: contractEditForm.product_name,
         customer_name: contractEditForm.customer_name,
         category: contractEditForm.category,
+        // 원본 type은 재업로드 중복 판정 키라 건드리지 않는다. 컬럼이 없는 DB에서도 다른 항목은
+        // 저장되도록 구분을 바꿨을 때만 보낸다.
+        ...(typeChanged ? { type_override: nextType } : {}),
         receipt_date: contractEditForm.receipt_date || null,
         premium: contractEditForm.premium,
         commission: contractEditForm.commission,
@@ -307,6 +324,10 @@ export default function Statement() {
       })
       .eq('id', contractId)
     if (error) {
+      if (typeChanged && error.message.includes('type_override')) {
+        alert('구분을 저장하려면 DB 설정이 먼저 필요합니다. supabase/contract-type-override.sql을 실행한 뒤 다시 시도해주세요.')
+        return
+      }
       alert(error.code === '23505' ? '이미 등록된 증권번호입니다.' : '수정 실패: ' + error.message)
       return
     }
@@ -401,7 +422,7 @@ export default function Statement() {
         c.product_name || '',
         c.customer_name,
         c.category,
-        c.type,
+        shownContractType(c),
         c.receipt_date ?? '',
         Math.round(c.premium),
         Math.round(c.commission * (c.category === '장기' ? target.rate_long : target.rate_general)),
@@ -427,7 +448,7 @@ export default function Statement() {
   function group(list: Contract[], categories: ContractCategory[]) {
     const byKey = new Map<string, { category: ContractCategory; type: string; count: number; premium: number }>()
     for (const c of list.filter((c) => categories.includes(c.category) && c.commission !== 0)) {
-      const type = c.category === '장기' ? effectiveContractType(c) : c.commission < 0 ? '해약' : '일반'
+      const type = c.category === '장기' ? effectiveContractType(c) : c.type_override || (c.commission < 0 ? '해약' : '일반')
       const key = `${c.category}__${type}`
       const cur = byKey.get(key) ?? { category: c.category, type, count: 0, premium: 0 }
       cur.count += c.count
@@ -496,7 +517,8 @@ export default function Statement() {
       if (c.category !== '일반' && c.category !== '자동차') continue
       const amount = c.commission * target.rate_general
       if (c.category === '일반') generalPerformanceCommission += c.performance_commission
-      if (c.type === '환수' || c.type === '부활') {
+      const type = shownContractType(c)
+      if (type === '환수' || type === '부활') {
         clawbackRevive += amount
       } else if (c.category === '일반') {
         generalAmt += amount
@@ -905,7 +927,28 @@ export default function Statement() {
                             )}
                           </td>
                           <td className="px-3 py-1.5">
-                            {c.type}
+                            {isEditingContract ? (
+                              <select
+                                aria-label="구분"
+                                value={contractEditForm.type_override}
+                                onChange={(e) =>
+                                  setContractEditForm((f) => ({
+                                    ...f,
+                                    type_override: e.target.value as ContractType | '',
+                                  }))
+                                }
+                                className="border border-slate-200 rounded px-1 py-1 bg-white"
+                              >
+                                <option value="">{defaultTypeLabel(c)}</option>
+                                {EDITABLE_TYPES.map((t) => (
+                                  <option key={t} value={t}>
+                                    {t}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              shownContractType(c)
+                            )}
                             {c.share_ratio !== undefined && (
                               <span
                                 className="ml-1 text-[10px] text-indigo-600"
@@ -988,7 +1031,7 @@ export default function Statement() {
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => saveContractEdit(c.id)}
+                                    onClick={() => saveContractEdit(c)}
                                     className="text-emerald-600 hover:underline"
                                   >
                                     저장

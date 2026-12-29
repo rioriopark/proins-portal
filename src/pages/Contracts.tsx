@@ -1,6 +1,7 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { supabase, fetchAllRows } from '../lib/supabase'
 import { buildShareMap, deleteContractShare, fetchContractShares, findShare, saveContractShare, type ShareMap } from '../lib/contractShares'
+import { shownContractType } from '../lib/contractType'
 import { useAuth } from '../lib/auth'
 import type { Contract, ContractCategory, ContractType, CoInsurerShare, Insurer, Organization, Profile } from '../lib/types'
 import { agentCode, compareAgentCode, compareByOrgGradeCode, ORG_TYPE_PRIORITY, topLevelOrgId } from '../lib/agentSort'
@@ -795,7 +796,7 @@ export default function Contracts() {
           if (c.category === '장기' && c.type === '신규' && c.month !== today().slice(0, 7)) return false
         }
         if (categoryFilter !== '전체' && c.category !== categoryFilter) return false
-        if (typeFilter !== '전체' && c.type !== typeFilter) return false
+        if (typeFilter !== '전체' && shownContractType(c) !== typeFilter) return false
         if (monthFilter !== '전체' && contractMonth(c) !== monthFilter) return false
         if (keyword) {
           const agentName = agentInfo(c).name
@@ -952,7 +953,7 @@ export default function Contracts() {
       .filter((c) => {
         if (monthFilter !== '전체' && contractMonth(c) !== monthFilter) return false
         if (categoryFilter !== '전체' && c.category !== categoryFilter) return false
-        if (typeFilter !== '전체' && c.type !== typeFilter) return false
+        if (typeFilter !== '전체' && shownContractType(c) !== typeFilter) return false
         if (keyword) {
           const agentName = agentInfo(c).name
           const haystack = [c.customer_name, c.product_name, c.company, c.policy_no, agentName].join(' ').toLowerCase()

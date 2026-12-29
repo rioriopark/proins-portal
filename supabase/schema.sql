@@ -45,6 +45,7 @@ create table contracts (
   month text not null,               -- 'YYYY-MM'
   category text not null,            -- '장기' | '일반' | '자동차'
   type text not null,                -- '신규' | '계속' | '환수' | '부활' | '비례공동'
+  type_override text check (type_override in ('신규', '계속', '부활', '환수')), -- 화면에서 직접 고친 구분 (null이면 type 사용)
   company text default '',
   policy_no text,                    -- 계약번호/증권번호 (건별 상세 데이터가 없으면 null)
   product_name text default '',
