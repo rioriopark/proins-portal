@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { GENERAL_PERFORMANCE_VIEW_KEY, type Contract, type ContractCategory, type ContractType, type Profile } from '../lib/types'
+import { GENERAL_PERFORMANCE_VIEW_KEY, ORG_COMMISSION_KEY, type Contract, type ContractCategory, type ContractType, type Profile } from '../lib/types'
 import { effectiveContractType } from '../lib/contractType'
 import { buildShareMap, expandShares, fetchContractShares, type SharedContract } from '../lib/contractShares'
+import { loadOrgCommission, type OrgCommissionRow } from '../lib/orgCommission'
 
 function thisMonth() {
   const d = new Date()
@@ -40,6 +41,10 @@ function roundDownTens(x: number) {
   return Math.floor(x / 10) * 10
 }
 
+function baseTimesRate(base: number, rate: number) {
+  return `${Math.round(base).toLocaleString('ko-KR')} × ${Math.round(rate * 1000) / 10}%`
+}
+
 const ZERO_STMT = {
   recruit_first: 0,
   recruit_installment: 0,
@@ -49,6 +54,7 @@ const ZERO_STMT = {
   auto: 0,
   mgmt_fee: 0,
   collection_fee: 0,
+  org_performance: 0,
   personal_incentive: 0,
   corporate_incentive: 0,
   general_performance: 0,
@@ -80,6 +86,11 @@ const INCOME_FIELDS: [keyof StmtFields, string][] = [
 const MGMT_FIELDS: [keyof StmtFields, string][] = [
   ['mgmt_fee', '관리수수료'],
   ['collection_fee', '수금수수료'],
+]
+// 하부조직 수수료 지급 대상(ORG_COMMISSION_KEY)인 지점장에게만 보인다. 본인 계약의 일반성과와 구분한다.
+const ORG_FIELDS: [keyof StmtFields, string][] = [
+  ['mgmt_fee', '관리수수료'],
+  ['org_performance', '성과수수료'],
 ]
 const INCENTIVE_FIELDS: [keyof StmtFields, string][] = [
   ['personal_incentive', '개인시책'],
@@ -128,6 +139,7 @@ const INCOME_SUM_FIELDS: (keyof StmtFields)[] = [
   'auto',
   'mgmt_fee',
   'collection_fee',
+  'org_performance',
   'personal_incentive',
   'corporate_incentive',
   'general_performance',
@@ -143,6 +155,8 @@ export default function Statement() {
   const [contracts, setContracts] = useState<SharedContract[]>([])
   const [target, setTarget] = useState<Profile | null>(profile)
   const [stmt, setStmt] = useState<StmtFields>(ZERO_STMT)
+  // statements.org_performance 컬럼(supabase/org-commission.sql)이 있는지. SQL 실행 전에도 다른 담당자의 저장은 되게 한다.
+  const [hasOrgColumn, setHasOrgColumn] = useState(false)
   const [saving, setSaving] = useState(false)
   const [contractListOpen, setContractListOpen] = useState(false)
 
@@ -154,19 +168,33 @@ export default function Statement() {
   // 법인 단위 시상(법인시책) 대상이 아니므로 명세서에서 아예 보이지 않게 한다. "일반성과"도 기본적으로는
   // 같은 이유로 숨기지만, 조직관리 화면에서 개별로 예외(view_general_performance)를 부여받은 설계사는 볼 수 있다.
   const isFieldAgent = target?.role === 'agent' && target?.org_id !== 'hq'
-  const [targetGrants, setTargetGrants] = useState<Set<string>>(new Set())
+  // 누구의 권한인지 함께 들고 있어, 다른 사람으로 바꾼 직후 이전 사람의 권한으로 계산되지 않게 한다.
+  const [grantsOf, setGrantsOf] = useState<{ id: string; keys: Set<string> } | null>(null)
+  const [grantsError, setGrantsError] = useState('')
+  const grantsLoaded = !!target && grantsOf?.id === target.id
+  const targetGrants = grantsLoaded ? grantsOf.keys : new Set<string>()
   useEffect(() => {
-    if (!target) {
-      setTargetGrants(new Set())
-      return
-    }
+    setGrantsError('')
+    if (!target) return
+    let cancelled = false
     supabase
       .from('menu_permissions')
       .select('menu_key')
       .eq('profile_id', target.id)
-      .then(({ data }) => setTargetGrants(new Set((data ?? []).map((g) => g.menu_key))))
+      .then(({ data, error }) => {
+        if (cancelled) return
+        if (error) setGrantsError(error.message)
+        else setGrantsOf({ id: target.id, keys: new Set((data ?? []).map((g) => g.menu_key)) })
+      })
+    return () => {
+      cancelled = true
+    }
   }, [target])
-  const canSeeGeneralPerformance = !isFieldAgent || targetGrants.has(GENERAL_PERFORMANCE_VIEW_KEY)
+  const isOrgHead = !!target && target.org_id !== 'hq' && targetGrants.has(ORG_COMMISSION_KEY)
+  const canSeeGeneralPerformance = !isFieldAgent || isOrgHead || targetGrants.has(GENERAL_PERFORMANCE_VIEW_KEY)
+  // 지급 대상에서 해제된 뒤에도 이미 저장된 달의 금액은 합계와 맞게 계속 보여준다.
+  const showOrgSection = isOrgHead || !!stmt.org_performance
+  const mgmtFields = showOrgSection ? MGMT_FIELDS.filter(([k]) => k !== 'mgmt_fee') : MGMT_FIELDS
   const visibleIncentiveFields = INCENTIVE_FIELDS.filter(([k]) => {
     if (k === 'corporate_incentive' && isFieldAgent) return false
     if (k === 'general_performance' && !canSeeGeneralPerformance) return false
@@ -220,7 +248,10 @@ export default function Statement() {
       .eq('agent_id', agentId)
       .eq('month', month)
       .maybeSingle()
-      .then(({ data }) => setStmt(data ? { ...ZERO_STMT, ...data } : ZERO_STMT))
+      .then(({ data }) => {
+        setStmt(data ? { ...ZERO_STMT, ...data } : ZERO_STMT)
+        setHasOrgColumn(!!data && 'org_performance' in data)
+      })
     if (agentId === profile?.id) setTarget(profile)
     else setTarget(agents.find((a) => a.id === agentId) ?? null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -312,6 +343,25 @@ export default function Statement() {
     () => contracts.filter((c) => contractMonthOf(c) === contractMonth),
     [contracts, contractMonth],
   )
+
+  // 하부조직(같은 지점 소속 담당자) 수수료. null이면 아직 불러오는 중이거나 대상이 아니다.
+  const [orgRows, setOrgRows] = useState<OrgCommissionRow[] | null>(null)
+  const [orgError, setOrgError] = useState('')
+  const [orgListOpen, setOrgListOpen] = useState(false)
+  useEffect(() => {
+    setOrgRows(null)
+    setOrgError('')
+    if (!isOrgHead || !target) return
+    let cancelled = false
+    loadOrgCommission(target, month, contractMonth)
+      .then((rows) => !cancelled && setOrgRows(rows))
+      .catch((e: Error) => !cancelled && setOrgError(e.message))
+    return () => {
+      cancelled = true
+    }
+  }, [isOrgHead, target, month, contractMonth])
+  const orgMgmtFee = (orgRows ?? []).reduce((s, r) => s + r.mgmtFee, 0)
+  const orgPerformance = (orgRows ?? []).reduce((s, r) => s + r.performance, 0)
 
   // "적용된 계약 내역": 담당자가 본인 수수료명세서에 어떤 계약이 반영됐는지 직접 확인할 수 있게
   // 보여주되, 업적현황(계약월/receipt_date 기준)과 달리 계약관리와 동일하게 정산년월
@@ -406,11 +456,14 @@ export default function Statement() {
   // - 환수/부활: 종목 무관, 환수·부활 (해당 건의 종목에 맞는 지급률 적용)
   // - 일반/자동차: 환수·부활을 제외한 나머지 전부 (계약관리 화면과 동일하게 유형 값을 가리지 않고 합산)
   // 관리수수료·수금수수료는 직급/관리자 여부에 따른 별도 기준이 필요해 자동계산 대상에서 제외한다.
+  // 단, 하부조직 수수료 지급 대상인 지점장은 관리수수료와 하부조직 성과수수료를 함께 계산한다(lib/orgCommission.ts).
   // 일반성과는 종목='일반' 계약의 성과수수료(contracts.performance_commission — 계약관리 보험사
   // 확정 파일 업로드 시 함께 들어오는 값, 건별수수료와 별개) 합 × 개별 성과비율
   // (target.general_performance_rate, 조직관리에서 대상자만 0보다 크게 설정)로 계산한다.
   const autoCalc = useMemo(() => {
     if (!target) return null
+    // 지급 대상 여부와 하부조직 계약을 다 불러오기 전에는 관리수수료가 빠진 채 계산되지 않도록 막는다.
+    if (!grantsLoaded || (isOrgHead && !orgRows)) return null
     let recruitFirst = 0
     let recruitInstallment = 0
     let maintainAmt = 0
@@ -459,6 +512,8 @@ export default function Statement() {
     const auto = Math.round(autoAmt)
     const general_performance = Math.round(generalPerformanceCommission * (target.general_performance_rate || 0))
 
+    const orgFields: Partial<StmtFields> = isOrgHead ? { mgmt_fee: orgMgmtFee, org_performance: orgPerformance } : {}
+
     // 산재보험/고용보험/소득세/주민세는 사업소득자(본사 소속이 아닌 모든 담당자 — 위촉직 설계사는
     // 물론 지사장/본부장/지점관리자도 동일하게 처리)만 대상이다. 본사(org_id='hq') 소속 담당자·
     // 관리자만 임금명세서(별도 메뉴)로 급여소득 처리하므로 여기서는 건드리지 않는다.
@@ -476,7 +531,8 @@ export default function Statement() {
         general +
         auto +
         general_performance +
-        (stmt.mgmt_fee || 0) +
+        (orgFields.mgmt_fee ?? stmt.mgmt_fee ?? 0) +
+        (orgFields.org_performance ?? stmt.org_performance ?? 0) +
         (stmt.collection_fee || 0) +
         (stmt.personal_incentive || 0) +
         (stmt.corporate_incentive || 0) +
@@ -500,13 +556,20 @@ export default function Statement() {
       general,
       auto,
       general_performance,
+      ...orgFields,
       ...taxFields,
     }
   }, [
     scopedContracts,
     settlementContracts,
     target,
+    grantsLoaded,
+    isOrgHead,
+    orgRows,
+    orgMgmtFee,
+    orgPerformance,
     stmt.mgmt_fee,
+    stmt.org_performance,
     stmt.collection_fee,
     stmt.personal_incentive,
     stmt.corporate_incentive,
@@ -529,10 +592,12 @@ export default function Statement() {
   async function save() {
     if (!target) return
     setSaving(true)
+    const { org_performance, ...fields } = stmt
+    const orgField = org_performance || hasOrgColumn ? { org_performance } : {}
     const { error } = await supabase
       .from('statements')
       .upsert(
-        { agent_id: target.id, agent_email: target.email, month, ...stmt, updated_at: new Date().toISOString() },
+        { agent_id: target.id, agent_email: target.email, month, ...fields, ...orgField, updated_at: new Date().toISOString() },
         { onConflict: 'agent_email,month' },
       )
     setSaving(false)
@@ -967,6 +1032,64 @@ export default function Statement() {
             )}
           </div>
 
+          {(orgError || grantsError) && (
+            <p className="text-sm text-rose-600">
+              하부조직 수수료 정보를 불러오지 못해 자동계산을 할 수 없습니다. 새로고침 후 다시 시도해주세요. ({orgError || grantsError})
+            </p>
+          )}
+          {/* 본인이 소속 담당자를 조회할 권한이 없으면(역할이 담당자인 경우) 빈 목록이라 합계만 급여명세에서 본다. */}
+          {isOrgHead && orgRows && orgRows.length > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setOrgListOpen((v) => !v)}
+                className="w-full flex items-center gap-1.5 px-3 py-2 text-left bg-slate-100 hover:bg-slate-200 rounded-t-md"
+              >
+                <span className="inline-block w-3 text-slate-400">{orgListOpen ? '▾' : '▸'}</span>
+                <span className="font-semibold text-sm text-slate-700">하부조직 수수료 내역</span>
+                <span className="text-xs text-slate-400">({orgRows.length}명, 현재 계약·지급률 기준)</span>
+              </button>
+              {orgListOpen && (
+                <div className="overflow-x-auto border border-t-0 border-slate-100 rounded-b-md">
+                  <table className="w-full text-sm whitespace-nowrap">
+                    <thead className="bg-slate-50 text-xs text-slate-500">
+                      <tr>
+                        <th className="text-left px-3 py-1.5">담당자</th>
+                        <th className="text-right px-3 py-1.5">장기 수수료 × 차이</th>
+                        <th className="text-right px-3 py-1.5">일반·자동차 수수료 × 차이</th>
+                        <th className="text-right px-3 py-1.5">관리수수료</th>
+                        <th className="text-right px-3 py-1.5">일반 성과 × 차이</th>
+                        <th className="text-right px-3 py-1.5">성과수수료</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {orgRows.map((r) => (
+                        <tr key={r.key} className="border-t border-slate-50">
+                          <td className="px-3 py-1.5">
+                            {r.name} <span className="text-xs text-slate-400">{r.title}</span>
+                          </td>
+                          <td className="px-3 py-1.5 text-right">{baseTimesRate(r.longBase, r.longRate)}</td>
+                          <td className="px-3 py-1.5 text-right">{baseTimesRate(r.generalBase, r.generalRate)}</td>
+                          <td className="px-3 py-1.5 text-right">{r.mgmtFee.toLocaleString('ko-KR')}</td>
+                          <td className="px-3 py-1.5 text-right">{baseTimesRate(r.performanceBase, r.performanceRate)}</td>
+                          <td className="px-3 py-1.5 text-right">{r.performance.toLocaleString('ko-KR')}</td>
+                        </tr>
+                      ))}
+                      <tr className="border-t border-slate-200 font-semibold">
+                        <td className="px-3 py-1.5" colSpan={3}>
+                          합계
+                        </td>
+                        <td className="px-3 py-1.5 text-right">{orgMgmtFee.toLocaleString('ko-KR')}</td>
+                        <td />
+                        <td className="px-3 py-1.5 text-right">{orgPerformance.toLocaleString('ko-KR')}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <p className="bg-blue-600 text-white text-xs font-semibold px-3 py-1.5 rounded-t-md">급여명세</p>
@@ -979,7 +1102,7 @@ export default function Statement() {
                         type="button"
                         onClick={applyAutoCalc}
                         disabled={!autoCalc}
-                        title="건별수수료 × 지급률로 모집초회/모집분급/유지/환수·부활/일반/자동차를 자동 계산해 채웁니다. 일반성과는 일반 계약의 성과수수료 합 × 개별 성과비율로 함께 계산됩니다. 본사 소속이 아닌 사업소득자(위촉직 설계사, 지사장/본부장/지점관리자 등)는 과세소득합계·산재보험·고용보험·소득세·주민세도 고시금액 기준으로 함께 계산됩니다. 관리수수료·수금수수료는 대상이 아닙니다."
+                        title="건별수수료 × 지급률로 모집초회/모집분급/유지/환수·부활/일반/자동차를 자동 계산해 채웁니다. 일반성과는 일반 계약의 성과수수료 합 × 개별 성과비율로 함께 계산됩니다. 본사 소속이 아닌 사업소득자(위촉직 설계사, 지사장/본부장/지점관리자 등)는 과세소득합계·산재보험·고용보험·소득세·주민세도 고시금액 기준으로 함께 계산됩니다. 하부조직 수수료 지급 대상인 지점장은 소속 담당자와의 지급률 차이로 관리수수료·성과수수료도 계산됩니다. 그 외 관리수수료·수금수수료는 대상이 아닙니다."
                         className="text-[11px] text-indigo-600 hover:underline disabled:opacity-40 disabled:no-underline"
                       >
                         지급률 자동계산
@@ -993,7 +1116,15 @@ export default function Statement() {
                 {!isFieldAgent && (
                   <div>
                     <p className="text-xs font-semibold text-slate-400 mb-1">직급수수료</p>
-                    {MGMT_FIELDS.map(([k, label]) => (
+                    {mgmtFields.map(([k, label]) => (
+                      <NumberField key={k} k={k} label={label} />
+                    ))}
+                  </div>
+                )}
+                {showOrgSection && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-400 mb-1">하부조직 수수료</p>
+                    {ORG_FIELDS.map(([k, label]) => (
                       <NumberField key={k} k={k} label={label} />
                     ))}
                   </div>
@@ -1001,7 +1132,11 @@ export default function Statement() {
                 <div>
                   <p className="text-xs font-semibold text-slate-400 mb-1">시상내역</p>
                   {visibleIncentiveFields.map(([k, label]) => (
-                    <NumberField key={k} k={k} label={label} />
+                    <NumberField
+                      key={k}
+                      k={k}
+                      label={k === 'general_performance' && showOrgSection ? '일반성과 (본인 계약)' : label}
+                    />
                   ))}
                 </div>
                 <div className="flex items-center justify-between border-t border-slate-200 pt-2 font-semibold">

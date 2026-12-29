@@ -129,6 +129,10 @@ export const STATEMENT_VIEW_OPTIONS: { key: string; label: string }[] = [
 ]
 
 // 보험사 마스터 목록: 본사(org_id='hq')만 이름/순서를 등록·수정할 수 있다.
+// 하부조직 수수료 지급 대상: 같은 조직 소속 담당자 계약의 지급률 차이(관리수수료)와 성과율 차이(성과수수료)를
+// 본인 수수료명세서에서 받는 지점장. 조직관리에서 사람별로 지정한다 (supabase/org-commission.sql).
+export const ORG_COMMISSION_KEY = 'org_commission'
+
 export interface Insurer {
   id: string
   name: string
@@ -331,6 +335,7 @@ export interface Statement {
   auto: number
   mgmt_fee: number
   collection_fee: number
+  org_performance?: number // 하부조직 성과수수료 (supabase/org-commission.sql)
   personal_incentive: number
   corporate_incentive: number
   general_performance: number

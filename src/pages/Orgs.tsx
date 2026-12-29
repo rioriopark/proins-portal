@@ -7,6 +7,7 @@ import {
   ORG_MANAGE_KEY,
   ROLE_LABEL,
   roleDisplayLabel,
+  ORG_COMMISSION_KEY,
   STATEMENT_VIEW_OPTIONS,
   SCHEDULE_MANAGERS_KEY,
   SCHEDULE_LEAVES_KEY,
@@ -939,6 +940,38 @@ export default function Orgs() {
               </table>
             </div>
           )}
+        </div>
+      )}
+      {isHq && (
+        <div className="bg-white rounded-xl shadow p-5 space-y-3">
+          <div>
+            <h2 className="font-semibold text-sm">하부조직 수수료 지급 대상</h2>
+            <p className="text-xs text-slate-500 mt-1">
+              체크한 사람은 수수료명세서 자동계산 때 같은 조직 소속 담당자 계약에서 지급률 차이만큼 관리수수료를,
+              일반성과율 차이만큼 성과수수료를 받습니다. 한 조직에는 한 명만 지정하세요.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            {members
+              .filter(
+                (p) =>
+                  p.org_id !== 'hq' &&
+                  (/지점장|본부장|지사장/.test(p.title ?? '') || hasGrant(p.id, ORG_COMMISSION_KEY)),
+              )
+              .map((p) => (
+                <label key={p.id} className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={hasGrant(p.id, ORG_COMMISSION_KEY)}
+                    onChange={() => toggleGrant(p.id, ORG_COMMISSION_KEY)}
+                  />
+                  {p.name}
+                  <span className="text-xs text-slate-400">
+                    {orgs.find((o) => o.id === p.org_id)?.name} {p.title}
+                  </span>
+                </label>
+              ))}
+          </div>
         </div>
       )}
       {isHq && (
