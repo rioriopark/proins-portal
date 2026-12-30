@@ -39,7 +39,7 @@ export default function LongRates() {
   const [month, setMonth] = useState('')
   const [insurer, setInsurer] = useState('all')
   const [premiumInput, setPremiumInput] = useState('')
-  const [tab, setTab] = useState<'rates' | 'modification'>('rates')
+  const [tab, setTab] = useState<'modification' | 'rates'>('modification')
   const [showAll, setShowAll] = useState(false)
   const [grades, setGrades] = useState<PayoutGrade[]>([])
   const [selectedRatio, setSelectedRatio] = useState(1)
@@ -148,7 +148,7 @@ export default function LongRates() {
       </div>
 
       <div className="flex gap-1 border-b border-slate-200">
-        {([['rates', '회차별 지급률'], ['modification', '상품별 수정률']] as const).map(([key, label]) => (
+        {([['modification', '상품별 수정률'], ['rates', '회차별 지급률']] as const).map(([key, label]) => (
           <button key={key} onClick={() => setTab(key)}
             className={`px-4 py-2 text-sm -mb-px border-b-2 ${tab === key
               ? 'border-slate-800 text-slate-800 font-semibold'
