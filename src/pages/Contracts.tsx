@@ -4,7 +4,7 @@ import { buildShareMap, deleteContractShare, fetchContractShares, findShare, sav
 import { shownContractType } from '../lib/contractType'
 import { useAuth } from '../lib/auth'
 import type { Contract, ContractCategory, ContractType, CoInsurerShare, Insurer, Organization, Profile } from '../lib/types'
-import { agentCode, compareAgentCode, compareByOrgGradeCode, ORG_TYPE_PRIORITY, topLevelOrgId } from '../lib/agentSort'
+import { agentCode, compareAgentCode, compareByOrgGradeCode, isFcTitle, ORG_TYPE_PRIORITY, topLevelOrgId } from '../lib/agentSort'
 
 const CATEGORIES: ContractCategory[] = ['장기', '일반', '자동차']
 const TYPES: ContractType[] = ['신규', '계속', '환수', '부활', '비례공동', '변경']
@@ -2370,7 +2370,9 @@ export default function Contracts() {
                                       <th className="text-right px-3 py-1.5">보험료</th>
                                       {!isHqStaff && (
                                         <th className="text-right px-3 py-1.5">
-                                          건별수수료(지급률 {Math.round(rateFor(cg.rows[0], agentInfo(cg.rows[0])) * 100)}% 적용)
+                                          {isFcTitle(profile?.title)
+                                            ? '건별수수료(지급률 적용)'
+                                            : `건별수수료(지급률 ${Math.round(rateFor(cg.rows[0], agentInfo(cg.rows[0])) * 100)}% 적용)`}
                                         </th>
                                       )}
                                       {canSeePerformanceCommission && <th className="text-right px-3 py-1.5">성과수수료</th>}
