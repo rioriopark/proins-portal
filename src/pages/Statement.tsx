@@ -5,6 +5,7 @@ import { GENERAL_PERFORMANCE_VIEW_KEY, ORG_COMMISSION_KEY, type Contract, type C
 import { EDITABLE_TYPES, effectiveContractType, shownContractType } from '../lib/contractType'
 import { buildShareMap, expandShares, fetchContractShares, type SharedContract } from '../lib/contractShares'
 import { loadOrgCommission, type OrgCommissionRow } from '../lib/orgCommission'
+import { isFcTitle } from '../lib/agentSort'
 
 function thisMonth() {
   const d = new Date()
@@ -172,6 +173,8 @@ export default function Statement() {
   // 법인 단위 시상(법인시책) 대상이 아니므로 명세서에서 아예 보이지 않게 한다. "일반성과"도 기본적으로는
   // 같은 이유로 숨기지만, 조직관리 화면에서 개별로 예외(view_general_performance)를 부여받은 설계사는 볼 수 있다.
   const isFieldAgent = target?.role === 'agent' && target?.org_id !== 'hq'
+  // FC 직급의 명세서에는 지급률을 표시하지 않는다(누가 조회하든 같다).
+  const hideRates = isFcTitle(target?.title)
   // 누구의 권한인지 함께 들고 있어, 다른 사람으로 바꾼 직후 이전 사람의 권한으로 계산되지 않게 한다.
   const [grantsOf, setGrantsOf] = useState<{ id: string; keys: Set<string> } | null>(null)
   const [grantsError, setGrantsError] = useState('')
@@ -747,16 +750,20 @@ export default function Statement() {
               <p className="text-xs text-slate-400">계좌번호</p>
               <p className="font-medium">{target.account || '-'}</p>
             </div>
-            <div>
-              <p className="text-xs text-slate-400">장기/일반 지급률</p>
-              <p className="font-medium">
-                {Math.round(target.rate_long * 100)}% / {Math.round(target.rate_general * 100)}%
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-slate-400">자동차 지급률</p>
-              <p className="font-medium">{Math.round(target.rate_general * 100)}%</p>
-            </div>
+            {!hideRates && (
+              <>
+                <div>
+                  <p className="text-xs text-slate-400">장기/일반 지급률</p>
+                  <p className="font-medium">
+                    {Math.round(target.rate_long * 100)}% / {Math.round(target.rate_general * 100)}%
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">자동차 지급률</p>
+                  <p className="font-medium">{Math.round(target.rate_general * 100)}%</p>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-3">

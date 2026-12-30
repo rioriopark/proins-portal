@@ -20,8 +20,13 @@ function monthLabel(latestMonth: Map<string, string>): string {
   return sorted.map(([m, ins], i) => (i === 0 ? `${m} 기준` : `${ins.join('·')} ${m} 기준`)).join(', ')
 }
 
-// fixedRatio 를 주면(FC) 직급 선택 없이 그 비율로만 계산하고 직급 목록은 불러오지 않는다
-export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedRatio?: number; fixedLabel?: string }) {
+// fixedRatio 를 주면(FC) 직급 선택 없이 그 비율로만 계산하고 직급 목록은 불러오지 않는다. hideRatio 면 그 비율 숫자와,
+// 비율을 역산할 수 있는 보험사 기준 지급률 표를 표시하지 않는다
+export default function CommissionReference({ fixedRatio, fixedLabel, hideRatio = false }: {
+  fixedRatio?: number
+  fixedLabel?: string
+  hideRatio?: boolean
+}) {
   const [products, setProducts] = useState<RepresentativeProduct[]>([])
   const [baseRates, setBaseRates] = useState<InsurerBaseRate[]>([])
   const [grades, setGrades] = useState<PayoutGrade[]>([])
@@ -95,7 +100,7 @@ export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedR
       </p>
 
       <div className="flex flex-wrap items-center gap-3">
-        {fixedRatio != null ? (
+        {hideRatio ? null : fixedRatio != null ? (
           <span className="text-sm text-slate-600 whitespace-nowrap">
             {fixedLabel || '내'} 지급률 <b className="text-rose-700">{pct(fixedRatio)}</b>
           </span>
@@ -118,7 +123,7 @@ export default function CommissionReference({ fixedRatio, fixedLabel }: { fixedR
         </label>
       </div>
 
-      {insurers.length > 0 && (
+      {!hideRatio && insurers.length > 0 && (
         <div className="bg-white rounded-xl shadow overflow-x-auto w-fit max-w-full">
           <table className="text-sm">
             <thead className="text-slate-500 text-xs bg-slate-100">

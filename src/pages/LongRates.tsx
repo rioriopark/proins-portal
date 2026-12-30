@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import type { LongCommissionRate, PayoutGrade } from '../lib/types'
 import ModificationRates from '../components/ModificationRates'
 import CommissionReference from '../components/CommissionReference'
+import { isFcTitle } from '../lib/agentSort'
 
 // 한 줄 = 보험사·유형·구간 하나. rates[회차-1] = 수정P 대비 %, 미지급 회차는 null
 interface RateRow {
@@ -45,6 +46,8 @@ export default function LongRates() {
   const { profile } = useAuth()
   // 위촉설계사(FC)는 직급을 고를 수 없고, 조직관리에 등록된 본인 장기 지급률로만 본다
   const isAgent = profile?.role === 'agent'
+  // FC 직급에게는 본인 지급률 숫자를 표시하지 않는다(곱해진 값은 그대로 보여준다)
+  const hideRatio = isAgent && isFcTitle(profile.title)
   const gradeRatio = isAgent ? profile.rate_long ?? 1 : selectedRatio
 
   useEffect(() => {
@@ -139,7 +142,7 @@ export default function LongRates() {
         <p className="text-sm text-slate-500 mt-1">
           보험사 장기보험 회차별 지급률입니다. 모든 값은 월납환산 수정보험료(수정P) 대비 %이고, 빈칸은 미지급 회차입니다.{' '}
           {isAgent
-            ? <>본인 장기 지급률({pctLabel(gradeRatio)})을 곱한 값이며, 수정P를 입력하면 회차별 예상 수수료(원)로 바뀝니다.</>
+            ? <>본인 장기 지급률{!hideRatio && `(${pctLabel(gradeRatio)})`}을 곱한 값이며, 수정P를 입력하면 회차별 예상 수수료(원)로 바뀝니다.</>
             : <>직급을 고르면 직급 지급비율을 곱한 값으로, 수정P를 입력하면 회차별 예상 수수료(원)로 바뀝니다.</>}
         </p>
       </div>
@@ -158,7 +161,7 @@ export default function LongRates() {
       {tab === 'modification' && (
         <div className="space-y-6">
           {isAgent
-            ? <CommissionReference fixedRatio={gradeRatio} fixedLabel={profile.title} />
+            ? <CommissionReference fixedRatio={gradeRatio} fixedLabel={profile.title} hideRatio={hideRatio} />
             : <CommissionReference />}
           <details className="group">
             <summary className="cursor-pointer text-sm font-semibold text-slate-700 select-none">
@@ -184,7 +187,7 @@ export default function LongRates() {
             <option value="all">전체 보험사</option>
             {insurers.map((i) => <option key={i} value={i}>{i}</option>)}
           </select>
-          {isAgent ? (
+          {hideRatio ? null : isAgent ? (
             <span className="text-sm text-slate-600 whitespace-nowrap">
               {profile.title || '내'} 지급률 <b className="text-rose-700">{pctLabel(gradeRatio)}</b>
             </span>

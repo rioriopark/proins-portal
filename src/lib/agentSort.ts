@@ -7,6 +7,11 @@ export const AGENT_GRADES = [
   '본부장(직영사업단)', '직영대표', 'FC_마스터', 'FC_엘리트', 'FC_프로', 'FC',
 ]
 
+// FC 직급(FC, FC_프로, FC_엘리트 등)인지. FC에게는 화면에서 지급률(%)을 표시하지 않는다(금액 계산에는 영향 없음).
+export function isFcTitle(title: string | null | undefined): boolean {
+  return /^FC/i.test(title?.trim() ?? '')
+}
+
 export const ORG_TYPE_PRIORITY: Record<OrgType, number> = { HQ: 0, REGION: 1, CENTER: 2, STORE: 3 }
 
 export function orgPriority(orgId: string, orgsById: Map<string, Organization>): number {
