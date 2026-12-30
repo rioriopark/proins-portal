@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fetchAllRowsOrThrow, supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { GENERAL_PERFORMANCE_VIEW_KEY, ORG_COMMISSION_KEY, type Contract, type ContractCategory, type ContractType, type Profile } from '../lib/types'
+import { GENERAL_PERFORMANCE_VIEW_KEY, ORG_COMMISSION_KEY, type Contract, type ContractCategory, type ContractType, type Organization, type Profile } from '../lib/types'
 import { EDITABLE_TYPES, effectiveContractType, shownContractType } from '../lib/contractType'
 import { buildShareMap, expandShares, fetchContractShares, type SharedContract } from '../lib/contractShares'
 import { loadOrgCommission, type OrgCommissionRow } from '../lib/orgCommission'
-import { isFcTitle } from '../lib/agentSort'
+import { isFcTitle, orgPathName } from '../lib/agentSort'
 
 function thisMonth() {
   const d = new Date()
@@ -164,6 +164,15 @@ export default function Statement() {
   const [hasOrgColumn, setHasOrgColumn] = useState(false)
   const [saving, setSaving] = useState(false)
   const [contractListOpen, setContractListOpen] = useState(false)
+
+  // 명세서 상단 "소속"은 조직관리의 조직도에서 가져온다.
+  const [orgsById, setOrgsById] = useState<Map<string, Organization>>(new Map())
+  useEffect(() => {
+    supabase
+      .from('organizations')
+      .select('*')
+      .then(({ data }) => setOrgsById(new Map(((data ?? []) as Organization[]).map((o) => [o.id, o]))))
+  }, [])
 
   const canEdit = can('statement')
   // 적용된 계약 내역에서 계약 자체를 건별로 수정/삭제하는 기능은 계약관리와 동일하게 본사관리자
@@ -736,7 +745,7 @@ export default function Statement() {
             </div>
             <div>
               <p className="text-xs text-slate-400">소속</p>
-              <p className="font-medium">-</p>
+              <p className="font-medium">{orgPathName(target.org_id, orgsById) || '-'}</p>
             </div>
             <div>
               <p className="text-xs text-slate-400">직급</p>
