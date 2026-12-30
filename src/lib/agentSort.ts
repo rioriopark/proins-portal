@@ -32,6 +32,20 @@ export function topLevelOrgId(orgId: string, orgsById: Map<string, Organization>
   return node.id
 }
 
+// 화면에 표시할 소속 이름. 조직도 상위 조직부터 이어 붙이되 최상위(본사)는 생략한다. 예: "올인슈지사 부천지점"
+// 최상위 조직에 직접 속한 사람은 그 조직 이름을 그대로 쓴다. 조직을 찾을 수 없으면 빈 문자열.
+export function orgPathName(orgId: string, orgsById: Map<string, Organization>): string {
+  const names: string[] = []
+  const seen = new Set<string>()
+  let node = orgsById.get(orgId)
+  while (node && !seen.has(node.id)) {
+    seen.add(node.id)
+    if (node.parent_id || names.length === 0) names.unshift(node.name)
+    node = node.parent_id ? orgsById.get(node.parent_id) : undefined
+  }
+  return names.join(' ')
+}
+
 export function titleRank(title: string): number {
   const idx = AGENT_GRADES.indexOf(title)
   if (idx >= 0) return idx
