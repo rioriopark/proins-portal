@@ -469,3 +469,16 @@ export interface AnnualLeave {
   created_at: string
   updated_at: string
 }
+
+// 수수료지급규정 파일 (supabase/commission-rule-files.sql, storage 'rule-files' 버킷)
+export interface CommissionRuleFile {
+  id: string
+  title: string
+  revised_on: string
+  audience: 'admin' | 'all' // admin = 관리자급만, all = FC 포함 전 직원
+  file_name: string
+  path: string
+  size: number
+  uploaded_by: string | null
+  created_at: string
+}
