@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { HOLIDAYS } from '../lib/holidays'
 import { WEEKDAYS, addDays, daysInMonth, expand, fromKey, localToday, ymd, loadHiddenItems, saveHiddenItems } from '../lib/scheduleCalendar'
-import { LEAVE_TYPE_LABEL, countLeaveDays, fmtDays, leaveDays, leaveSummary, type LeaveSummary } from '../lib/annualLeave'
+import { LEAVE_TYPE_LABEL, countLeaveDays, fmtDays, isWorkday, leaveDays, leaveSummary, type LeaveSummary } from '../lib/annualLeave'
 import {
   SCHEDULE_MANAGE_KEY,
   type AnnualLeave,
@@ -406,6 +406,7 @@ export default function Schedule() {
     const end = f.leave_type === 'full' && f.end_date && f.end_date !== f.start_date ? f.end_date : null
     if (end && end < f.start_date) return alert('종료일이 시작일보다 빠릅니다.')
     const payload = { profile_id: f.profile_id, start_date: f.start_date, end_date: end, leave_type: f.leave_type, memo: f.memo.trim() }
+    if (f.leave_type !== 'full' && !isWorkday(f.start_date)) return alert('주말·공휴일에는 반차를 등록할 수 없습니다. 평일을 선택하세요.')
     if (countLeaveDays(payload) === 0) return alert('선택한 기간에 평일이 없습니다. (주말·공휴일은 연차에서 빠집니다)')
     setSaving(true)
     const { error } = editingLeave
@@ -474,7 +475,7 @@ export default function Schedule() {
         <div>
           <h1 className="text-xl font-bold text-slate-800">일정 달력</h1>
           <p className="text-sm text-slate-500 mt-1">
-            날짜를 누르면 일정·연차를 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 공개 범위(개인·프로인스컴퍼니·관리자·전체)에 따라 보이는 사람이 달라집니다.
+            날짜를 누르면 일정·연차·반차를 등록하고, 일정을 누르면 수정·삭제할 수 있습니다. 공개 범위(개인·프로인스컴퍼니·관리자·전체)에 따라 보이는 사람이 달라집니다.
           </p>
         </div>
         <button
@@ -674,7 +675,7 @@ export default function Schedule() {
                 {!editingLeave ? (
                   <ModeTabs mode={mode} onChange={setMode} />
                 ) : (
-                  <h3 className="font-semibold text-slate-800">연차 수정</h3>
+                  <h3 className="font-semibold text-slate-800">연차·반차 수정</h3>
                 )}
                 <label className="block text-xs text-slate-500 space-y-1">
                   <span>직원</span>
@@ -699,19 +700,31 @@ export default function Schedule() {
                     <p className="text-sm text-slate-800 py-1.5">{peopleName.get(leaveForm.profile_id) ?? profile?.name}</p>
                   )}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="text-xs text-slate-500 space-y-1">
-                    <span>구분</span>
-                    <select
-                      value={leaveForm.leave_type}
-                      onChange={(e) => setLeaveForm((f) => ({ ...f, leave_type: e.target.value as LeaveType }))}
-                      className="w-full border border-slate-300 rounded-md px-2 py-1.5 text-sm text-slate-800"
-                    >
-                      <option value="full">연차 (종일)</option>
-                      <option value="am">오전반차 (0.5일)</option>
-                      <option value="pm">오후반차 (0.5일)</option>
-                    </select>
-                  </label>
+                <div role="group" aria-label="구분" className="text-xs text-slate-500 space-y-1">
+                  <span>구분</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['full', '연차', '종일'],
+                        ['am', '오전반차', '0.5일'],
+                        ['pm', '오후반차', '0.5일'],
+                      ] as const
+                    ).map(([k, label, days]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        aria-pressed={leaveForm.leave_type === k}
+                        onClick={() => setLeaveForm((f) => ({ ...f, leave_type: k }))}
+                        className={`rounded-md border px-2 py-2 text-sm font-semibold ${
+                          leaveForm.leave_type === k ? 'border-teal-600 bg-teal-50 text-teal-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {label} <span className="inline-block text-xs font-normal">{days}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
                   <label className="text-xs text-slate-500 space-y-1">
                     <span>날짜</span>
                     <input
@@ -735,7 +748,9 @@ export default function Schedule() {
                     </label>
                   )}
                 </div>
-                {leaveForm.start_date && (
+                {leaveForm.start_date && leaveForm.leave_type !== 'full' && !isWorkday(leaveForm.start_date) ? (
+                  <p className="text-xs text-red-600">주말·공휴일에는 반차를 등록할 수 없습니다. 평일을 선택하세요.</p>
+                ) : leaveForm.start_date && (
                   <p className="text-xs text-slate-500">
                     사용 일수{' '}
                     <span className="font-semibold text-slate-800">
@@ -759,7 +774,7 @@ export default function Schedule() {
                 />
                 <div className="flex items-center gap-2">
                   <button type="submit" disabled={saving} className="bg-slate-800 text-white rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50">
-                    {editingLeave ? '수정 저장' : '연차 등록'}
+                    {editingLeave ? '수정 저장' : leaveForm.leave_type === 'full' ? '연차 등록' : '반차 등록'}
                   </button>
                   <button type="button" onClick={closeModal} className="text-sm text-slate-500 px-4 py-2">
                     취소
@@ -950,7 +965,7 @@ function ModeTabs({ mode, onChange }: { mode: 'event' | 'leave'; onChange: (m: '
       {(
         [
           ['event', '일정 등록'],
-          ['leave', '연차 등록'],
+          ['leave', '연차·반차 등록'],
         ] as const
       ).map(([k, label]) => (
         <button

@@ -40,7 +40,8 @@ export function leavePeriod(hireDate: string, refDate: string) {
   return { start: hireDate > jan1 ? hireDate : jan1, end: `${y}-12-31` }
 }
 
-function isWorkday(date: string) {
+/** 평일인가 (주말·공휴일이 아닌 날) */
+export function isWorkday(date: string) {
   const dow = fromKey(date).getUTCDay()
   return dow !== 0 && dow !== 6 && !HOLIDAYS[date]
 }
